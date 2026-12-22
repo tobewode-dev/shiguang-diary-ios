@@ -1,0 +1,18 @@
+# Xcode
+build/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+
+# macOS
+.DS_Store
+*.swp
+*~.nib
+
+# Swift Package Manager
+.build/
+Packages/

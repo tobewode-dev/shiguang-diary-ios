@@ -1,0 +1,94 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build Unsigned IPA (Xcode)
+    runs-on: macos-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Verify app icon format
+        run: |
+          file ShiGuangDiary/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          sips -g pixelWidth -g pixelHeight -g hasAlpha ShiGuangDiary/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+      - name: Archive Release build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ShiGuangDiary.xcodeproj \
+            -scheme ShiGuangDiary \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/ShiGuangDiary.xcarchive \
+            archive \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          rm -rf build/Payload build/ShiGuangDiary.ipa
+          mkdir -p build/Payload
+          APP_PATH="build/ShiGuangDiary.xcarchive/Products/Applications/ShiGuangDiary.app"
+          test -d "$APP_PATH"
+          cp -R "$APP_PATH" build/Payload/
+          # Ensure no broken embedded symlinks or signatures interfere with sideloading
+          rm -rf build/Payload/ShiGuangDiary.app/_CodeSignature
+          cd build
+          zip -r -9 ShiGuangDiary.ipa Payload
+          ls -lh ShiGuangDiary.ipa
+          unzip -l ShiGuangDiary.ipa | head -n 40
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShiGuangDiary-iOS-IPA
+          path: build/ShiGuangDiary.ipa
+          retention-days: 90
+
+      - name: Publish GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/ShiGuangDiary.ipa --clobber
+          else
+            gh release create "$TAG" build/ShiGuangDiary.ipa \
+              --title "拾光日记 ${TAG}" \
+              --notes "拾光日记 (ShiGuang Diary) 原生 SwiftUI iOS 安装包（未签名 IPA，支持通过 AltStore / SideStore / Sideloadly / TrollStore / Feather 等工具自签或安装）。"
+          fi
