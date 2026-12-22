@@ -68,164 +68,13 @@ struct EntryEditorView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        if !isFocusMode {
-                            metadataHeaderStrip
-                        }
-
-                        if isTimeCapsule && !isFocusMode {
-                            timeCapsuleConfigBanner
-                        }
-
-                        if let prompt = promptUsed, !isFocusMode {
-                            HStack(alignment: .top, spacing: 8) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(palette.accent)
-                                    .padding(.top, 2)
-                                Text(prompt)
-                                    .font(.system(size: 13, weight: .medium, design: store.settings.fontStyle.design))
-                                    .foregroundColor(palette.secondaryText)
-                                    .lineSpacing(4)
-                                Spacer()
-                                Button { promptUsed = nil } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(palette.secondaryText)
-                                }
-                            }
-                            .padding(12)
-                            .background(palette.accent.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-
-                        // Live speech dictation banner
-                        if speechManager.isListening {
-                            HStack(spacing: 10) {
-                                Circle().fill(Color.red).frame(width: 9, height: 9)
-                                Text("正在聆听中文语音，说话即可实时转写…")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(palette.primaryText)
-                                Spacer()
-                                Button("停止") {
-                                    speechManager.stopDictation()
-                                }
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.red)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Color.red.opacity(0.09))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-
-                        if let speechErr = speechManager.errorMessage {
-                            Text(speechErr)
-                                .font(.system(size: 12))
-                                .foregroundColor(.red)
-                        }
-
-                        // Title field
-                        TextField(isTimeCapsule ? "给未来的信起个标题…" : "给这一天起个温柔的标题…", text: $title, axis: .vertical)
-                            .font(.system(size: isFocusMode ? 26 : 24, weight: .bold, design: store.settings.fontStyle.design))
-                            .foregroundColor(palette.primaryText)
-                            .lineLimit(1...3)
-
-                        if !isFocusMode {
-                            moodSelectorRow
-                        }
-
-                        // Body editor
-                        ZStack(alignment: .topLeading) {
-                            if content.isEmpty {
-                                Text(isTimeCapsule ? "写下你想对未来的自己说的话…" : "此刻发生了什么？写下你的想法、画面与情绪…")
-                                    .font(.system(size: store.settings.fontSize, design: store.settings.fontStyle.design))
-                                    .foregroundColor(palette.secondaryText.opacity(0.55))
-                                    .padding(.top, 8)
-                                    .padding(.leading, 4)
-                                    .allowsHitTesting(false)
-                            }
-                            TextEditor(text: $content)
-                                .font(.system(size: store.settings.fontSize, design: store.settings.fontStyle.design))
-                                .foregroundColor(palette.primaryText)
-                                .lineSpacing(7)
-                                .scrollContentBackground(.hidden)
-                                .frame(minHeight: isFocusMode ? 420 : 210)
-                        }
-
-                        if !isFocusMode {
-                            if !photoFilenames.isEmpty {
-                                photoPreviewGrid
-                            }
-
-                            VStack(spacing: 8) {
-                                ForEach(audioAttachments) { attachment in
-                                    AudioAttachmentRow(
-                                        manager: audioManager,
-                                        attachment: attachment,
-                                        fileURL: store.audioURL(for: attachment.filename),
-                                        onDelete: {
-                                            audioManager.stopPlayback()
-                                            store.deleteAudioFile(attachment.filename)
-                                            audioAttachments.removeAll { $0.id == attachment.id }
-                                        }
-                                    )
-                                }
-                                AudioRecorderPanel(
-                                    manager: audioManager,
-                                    audioDirectory: store.audioDirURL
-                                ) { newAttachment in
-                                    audioAttachments.append(newAttachment)
-                                }
-                            }
-
-                            tagsEditorSection
-                            extraDetailsCard
-                        }
-                    }
-                    .padding(16)
-                    .padding(.bottom, 30)
-                }
-
+                editorScrollView
                 formattingToolbar
             }
             .background(AmbientBackgroundView())
             .navigationTitle(isTimeCapsule ? "封存时光胶囊" : (existingEntry == nil ? "写日记" : "编辑日记"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        if hasUnsavedContent && existingEntry != nil {
-                            showingDiscardAlert = true
-                        } else {
-                            persistDraftIfNeeded()
-                            cleanupMedia()
-                            dismiss()
-                        }
-                    }
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        withAnimation(.spring(response: 0.3)) {
-                            isFocusMode.toggle()
-                        }
-                        Haptics.light(enabled: store.hapticsEnabled)
-                    } label: {
-                        Image(systemName: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(palette.secondaryText)
-                    }
-
-                    Button {
-                        saveEntry()
-                    } label: {
-                        Text(isTimeCapsule ? "封存" : "保存")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(palette.accent)
-                    }
-                }
-            }
+            .toolbar { editorToolbarItems }
             .onAppear(perform: populateInitialState)
             .onDisappear { cleanupMedia() }
             .onChange(of: selectedPhotoItems) { _, items in
@@ -269,6 +118,174 @@ struct EntryEditorView: View {
                     dismiss()
                 }
                 Button("继续编辑", role: .cancel) {}
+            }
+        }
+    }
+
+    private var editorScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                if !isFocusMode {
+                    metadataHeaderStrip
+                }
+                if isTimeCapsule && !isFocusMode {
+                    timeCapsuleConfigBanner
+                }
+                if let prompt = promptUsed, !isFocusMode {
+                    promptBannerView(prompt: prompt)
+                }
+                if speechManager.isListening {
+                    dictationBannerView
+                }
+                if let speechErr = speechManager.errorMessage {
+                    Text(speechErr)
+                        .font(.system(size: 12))
+                        .foregroundColor(.red)
+                }
+                titleFieldView
+                if !isFocusMode {
+                    moodSelectorRow
+                }
+                bodyEditorSection
+                if !isFocusMode {
+                    if !photoFilenames.isEmpty {
+                        photoPreviewGrid
+                    }
+                    audioAttachmentsSection
+                    tagsEditorSection
+                    extraDetailsCard
+                }
+            }
+            .padding(16)
+            .padding(.bottom, 30)
+        }
+    }
+
+    private func promptBannerView(prompt: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(palette.accent)
+                .padding(.top, 2)
+            Text(prompt)
+                .font(.system(size: 13, weight: .medium, design: store.settings.fontStyle.design))
+                .foregroundColor(palette.secondaryText)
+                .lineSpacing(4)
+            Spacer()
+            Button { promptUsed = nil } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11))
+                    .foregroundColor(palette.secondaryText)
+            }
+        }
+        .padding(12)
+        .background(palette.accent.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var dictationBannerView: some View {
+        HStack(spacing: 10) {
+            Circle().fill(Color.red).frame(width: 9, height: 9)
+            Text("正在聆听中文语音，说话即可实时转写…")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(palette.primaryText)
+            Spacer()
+            Button("停止") {
+                speechManager.stopDictation()
+            }
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(.red)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.red.opacity(0.09))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var titleFieldView: some View {
+        let placeholder = isTimeCapsule ? "给未来的信起个标题…" : "给这一天起个温柔的标题…"
+        let fontSize: CGFloat = isFocusMode ? 26 : 24
+        return TextField(placeholder, text: $title, axis: .vertical)
+            .font(.system(size: fontSize, weight: .bold, design: store.settings.fontStyle.design))
+            .foregroundColor(palette.primaryText)
+            .lineLimit(1...3)
+    }
+
+    private var bodyEditorSection: some View {
+        let placeholder = isTimeCapsule ? "写下你想对未来的自己说的话…" : "此刻发生了什么？写下你的想法、画面与情绪…"
+        let design = store.settings.fontStyle.design
+        return ZStack(alignment: .topLeading) {
+            if content.isEmpty {
+                Text(placeholder)
+                    .font(.system(size: store.settings.fontSize, design: design))
+                    .foregroundColor(palette.secondaryText.opacity(0.55))
+                    .padding(.top, 8)
+                    .padding(.leading, 4)
+                    .allowsHitTesting(false)
+            }
+            TextEditor(text: $content)
+                .font(.system(size: store.settings.fontSize, design: design))
+                .foregroundColor(palette.primaryText)
+                .lineSpacing(7)
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: isFocusMode ? 420 : 210)
+        }
+    }
+
+    private var audioAttachmentsSection: some View {
+        VStack(spacing: 8) {
+            ForEach(audioAttachments) { attachment in
+                AudioAttachmentRow(
+                    manager: audioManager,
+                    attachment: attachment,
+                    fileURL: store.audioURL(for: attachment.filename),
+                    onDelete: {
+                        audioManager.stopPlayback()
+                        store.deleteAudioFile(attachment.filename)
+                        audioAttachments.removeAll { $0.id == attachment.id }
+                    }
+                )
+            }
+            AudioRecorderPanel(
+                manager: audioManager,
+                audioDirectory: store.audioDirURL
+            ) { newAttachment in
+                audioAttachments.append(newAttachment)
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var editorToolbarItems: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("取消") {
+                if hasUnsavedContent && existingEntry != nil {
+                    showingDiscardAlert = true
+                } else {
+                    persistDraftIfNeeded()
+                    cleanupMedia()
+                    dismiss()
+                }
+            }
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                withAnimation(.spring(response: 0.3)) {
+                    isFocusMode.toggle()
+                }
+                Haptics.light(enabled: store.hapticsEnabled)
+            } label: {
+                Image(systemName: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(palette.secondaryText)
+            }
+
+            Button {
+                saveEntry()
+            } label: {
+                Text(isTimeCapsule ? "封存" : "保存")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(palette.accent)
             }
         }
     }
