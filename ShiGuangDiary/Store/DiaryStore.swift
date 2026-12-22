@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - Analytics Structs
+// MARK: - Analytics & Gallery Structs
 
 struct DailyWordStat: Identifiable {
     let id = UUID()
@@ -38,12 +38,54 @@ struct TagStat: Identifiable {
     let count: Int
 }
 
+struct PhotoGalleryItem: Identifiable {
+    var id: String { "\(entryId.uuidString)_\(filename)" }
+    let filename: String
+    let entryId: UUID
+    let entryTitle: String
+    let date: Date
+    let mood: DiaryMood
+}
+
+struct AudioGalleryItem: Identifiable {
+    var id: UUID { attachment.id }
+    let attachment: AudioAttachment
+    let entryId: UUID
+    let entryTitle: String
+    let date: Date
+    let mood: DiaryMood
+}
+
+enum WrappedPeriod: String, CaseIterable, Identifiable {
+    case thisMonth = "本月"
+    case thisYear = "今年"
+
+    var id: String { rawValue }
+}
+
+struct WrappedSummary {
+    let periodLabel: String
+    let entryCount: Int
+    let totalWords: Int
+    let activeDays: Int
+    let photoCount: Int
+    let audioCount: Int
+    let dominantMood: DiaryMood?
+    let peakHourLabel: String
+    let topTag: String?
+    let topLocation: String?
+    let highlightEntry: DiaryEntry?
+    let averageMoodScore: Double
+}
+
 // MARK: - DiaryStore
 
 @MainActor
 final class DiaryStore: ObservableObject {
     @Published var entries: [DiaryEntry] = []
     @Published var notebooks: [Notebook] = Notebook.defaults
+    @Published var customTemplates: [WritingTemplate] = []
+    @Published var savedDraft: DiaryDraft? = nil
     @Published var settings: AppSettings = AppSettings()
 
     // Ephemeral UI status
@@ -67,6 +109,8 @@ final class DiaryStore: ObservableObject {
     }
     private var entriesURL: URL { docsURL.appendingPathComponent("entries.json") }
     private var notebooksURL: URL { docsURL.appendingPathComponent("notebooks.json") }
+    private var templatesURL: URL { docsURL.appendingPathComponent("custom_templates.json") }
+    private var draftURL: URL { docsURL.appendingPathComponent("draft.json") }
     private var settingsURL: URL { docsURL.appendingPathComponent("settings.json") }
     var mediaDirURL: URL { docsURL.appendingPathComponent("Media", isDirectory: true) }
     var audioDirURL: URL { docsURL.appendingPathComponent("Audio", isDirectory: true) }
@@ -74,11 +118,76 @@ final class DiaryStore: ObservableObject {
     init() {
         ensureDirectories()
         loadAll()
+        purgeExpiredTrash()
     }
 
     private func ensureDirectories() {
         try? fm.createDirectory(at: mediaDirURL, withIntermediateDirectories: true)
         try? fm.createDirectory(at: audioDirURL, withIntermediateDirectories: true)
+    }
+
+    // MARK: - Computed Collections
+
+    var activeEntries: [DiaryEntry] {
+        entries.filter { !$0.isDeleted }
+    }
+
+    var trashedEntries: [DiaryEntry] {
+        entries
+            .filter { $0.isDeleted }
+            .sorted { ($0.deletedAt ?? .distantPast) > ($1.deletedAt ?? .distantPast) }
+    }
+
+    var timeCapsules: [DiaryEntry] {
+        activeEntries
+            .filter { $0.isTimeCapsule }
+            .sorted { ($0.unlockDate ?? .distantFuture) < ($1.unlockDate ?? .distantFuture) }
+    }
+
+    var sealedCapsuleCount: Int {
+        activeEntries.filter { $0.isSealed }.count
+    }
+
+    var allTemplates: [WritingTemplate] {
+        SampleData.templates + customTemplates
+    }
+
+    var hapticsEnabled: Bool {
+        settings.enableHaptics ?? true
+    }
+
+    var allPhotoItems: [PhotoGalleryItem] {
+        activeEntries
+            .filter { !$0.isSealed }
+            .sorted { $0.date > $1.date }
+            .flatMap { entry in
+                entry.photoFilenames.map { filename in
+                    PhotoGalleryItem(
+                        filename: filename,
+                        entryId: entry.id,
+                        entryTitle: entry.displayTitle,
+                        date: entry.date,
+                        mood: entry.mood
+                    )
+                }
+            }
+    }
+
+    var allAudioItems: [AudioGalleryItem] {
+        activeEntries
+            .filter { !$0.isSealed }
+            .sorted { $0.date > $1.date }
+            .flatMap { entry in
+                entry.audioAttachments.map { audio in
+                    AudioGalleryItem(
+                        attachment: audio,
+                        entryId: entry.id,
+                        entryTitle: entry.displayTitle,
+                        date: entry.date,
+                        mood: entry.mood
+                    )
+                }
+            }
     }
 
     // MARK: - Persistence
@@ -96,6 +205,17 @@ final class DiaryStore: ObservableObject {
         } else {
             notebooks = Notebook.defaults
             saveNotebooks()
+        }
+
+        if let data = try? Data(contentsOf: templatesURL),
+           let decoded = try? decoder.decode([WritingTemplate].self, from: data) {
+            customTemplates = decoded
+        }
+
+        if let data = try? Data(contentsOf: draftURL),
+           let decoded = try? decoder.decode(DiaryDraft.self, from: data),
+           decoded.hasMeaningfulContent {
+            savedDraft = decoded
         }
 
         if let data = try? Data(contentsOf: entriesURL),
@@ -119,9 +239,30 @@ final class DiaryStore: ObservableObject {
         try? data.write(to: notebooksURL, options: [.atomic, .completeFileProtection])
     }
 
+    func saveTemplates() {
+        guard let data = try? encoder.encode(customTemplates) else { return }
+        try? data.write(to: templatesURL, options: [.atomic, .completeFileProtection])
+    }
+
     func saveSettings() {
         guard let data = try? encoder.encode(settings) else { return }
         try? data.write(to: settingsURL, options: [.atomic, .completeFileProtection])
+    }
+
+    func saveDraft(_ draft: DiaryDraft) {
+        guard draft.hasMeaningfulContent else {
+            clearDraft()
+            return
+        }
+        savedDraft = draft
+        if let data = try? encoder.encode(draft) {
+            try? data.write(to: draftURL, options: [.atomic, .completeFileProtection])
+        }
+    }
+
+    func clearDraft() {
+        savedDraft = nil
+        try? fm.removeItem(at: draftURL)
     }
 
     func showToast(_ message: String) {
@@ -136,14 +277,19 @@ final class DiaryStore: ObservableObject {
         }
     }
 
-    // MARK: - Entry CRUD
+    // MARK: - Entry CRUD & Trash
 
     func addEntry(_ entry: DiaryEntry) {
         var newEntry = entry
         newEntry.updatedAt = Date()
         entries.append(newEntry)
         saveEntries()
-        showToast("已保存日记 ✨")
+        Haptics.success(enabled: hapticsEnabled)
+        if newEntry.isSealed {
+            showToast("时光胶囊已封存 💌")
+        } else {
+            showToast("已保存日记 ✨")
+        }
     }
 
     func updateEntry(_ entry: DiaryEntry) {
@@ -154,7 +300,24 @@ final class DiaryStore: ObservableObject {
         saveEntries()
     }
 
-    func deleteEntry(_ entry: DiaryEntry) {
+    func moveToTrash(_ entry: DiaryEntry) {
+        guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[idx].deletedAt = Date()
+        entries[idx].isPinned = false
+        saveEntries()
+        Haptics.warning(enabled: hapticsEnabled)
+        showToast("已移入回收站（保留 30 天）")
+    }
+
+    func restoreFromTrash(_ entry: DiaryEntry) {
+        guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        entries[idx].deletedAt = nil
+        saveEntries()
+        Haptics.success(enabled: hapticsEnabled)
+        showToast("已恢复日记 ✨")
+    }
+
+    func permanentlyDelete(_ entry: DiaryEntry) {
         for filename in entry.photoFilenames {
             deletePhotoFile(filename)
         }
@@ -163,24 +326,57 @@ final class DiaryStore: ObservableObject {
         }
         entries.removeAll { $0.id == entry.id }
         saveEntries()
-        showToast("已删除日记")
+        showToast("已彻底删除")
+    }
+
+    func emptyTrash() {
+        let toRemove = trashedEntries
+        for entry in toRemove {
+            entry.photoFilenames.forEach { deletePhotoFile($0) }
+            entry.audioAttachments.forEach { deleteAudioFile($0.filename) }
+        }
+        entries.removeAll { $0.isDeleted }
+        saveEntries()
+        showToast("已清空回收站")
+    }
+
+    private func purgeExpiredTrash() {
+        guard let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date()) else { return }
+        let expired = entries.filter { ($0.deletedAt ?? .distantFuture) < cutoff }
+        guard !expired.isEmpty else { return }
+        for entry in expired {
+            entry.photoFilenames.forEach { deletePhotoFile($0) }
+            entry.audioAttachments.forEach { deleteAudioFile($0.filename) }
+        }
+        entries.removeAll { ($0.deletedAt ?? .distantFuture) < cutoff }
+        saveEntries()
+    }
+
+    func unsealCapsule(id: UUID) {
+        guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[idx].unlockDate = Date().addingTimeInterval(-1)
+        saveEntries()
+        Haptics.success(enabled: hapticsEnabled)
+        showToast("时光胶囊已启封 💌")
     }
 
     func toggleFavorite(id: UUID) {
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[idx].isFavorite.toggle()
         saveEntries()
+        Haptics.light(enabled: hapticsEnabled)
     }
 
     func togglePin(id: UUID) {
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[idx].isPinned.toggle()
         saveEntries()
+        Haptics.light(enabled: hapticsEnabled)
         showToast(entries[idx].isPinned ? "已置顶" : "已取消置顶")
     }
 
     func sortedEntries(from list: [DiaryEntry]? = nil) -> [DiaryEntry] {
-        let base = list ?? entries
+        let base = list ?? activeEntries
         return base.sorted { a, b in
             if a.isPinned != b.isPinned {
                 return a.isPinned && !b.isPinned
@@ -200,6 +396,37 @@ final class DiaryStore: ObservableObject {
         entries.first { $0.id == id }
     }
 
+    func adjacentEntries(for id: UUID) -> (previous: DiaryEntry?, next: DiaryEntry?) {
+        let ordered = activeEntries.sorted { $0.date > $1.date }
+        guard let idx = ordered.firstIndex(where: { $0.id == id }) else { return (nil, nil) }
+        let newer = idx > 0 ? ordered[idx - 1] : nil
+        let older = idx < ordered.count - 1 ? ordered[idx + 1] : nil
+        return (older, newer)
+    }
+
+    // MARK: - Custom Templates CRUD
+
+    func addTemplate(_ template: WritingTemplate) {
+        var t = template
+        t.isBuiltIn = false
+        customTemplates.append(t)
+        saveTemplates()
+        showToast("已保存模板「\(t.name)」")
+    }
+
+    func updateTemplate(_ template: WritingTemplate) {
+        guard let idx = customTemplates.firstIndex(where: { $0.id == template.id }) else { return }
+        customTemplates[idx] = template
+        saveTemplates()
+        showToast("已更新模板")
+    }
+
+    func deleteTemplate(_ template: WritingTemplate) {
+        customTemplates.removeAll { $0.id == template.id }
+        saveTemplates()
+        showToast("已删除模板")
+    }
+
     // MARK: - Notebooks CRUD
 
     func notebook(for id: UUID) -> Notebook {
@@ -207,7 +434,7 @@ final class DiaryStore: ObservableObject {
     }
 
     func entryCount(in notebookId: UUID) -> Int {
-        entries.filter { $0.notebookId == notebookId }.count
+        activeEntries.filter { $0.notebookId == notebookId }.count
     }
 
     func addNotebook(_ notebook: Notebook) {
@@ -287,7 +514,7 @@ final class DiaryStore: ObservableObject {
 
     func reloadSampleData() {
         let samples = SampleData.makeSampleEntries()
-        let existingTitles = Set(entries.map { $0.title })
+        let existingTitles = Set(activeEntries.map { $0.title })
         var added = 0
         for sample in samples where !existingTitles.contains(sample.title) {
             entries.append(sample)
@@ -311,7 +538,7 @@ final class DiaryStore: ObservableObject {
 
     func entries(on date: Date) -> [DiaryEntry] {
         let cal = Calendar.current
-        return entries
+        return activeEntries
             .filter { cal.isDate($0.date, inSameDayAs: date) }
             .sorted { $0.date > $1.date }
     }
@@ -319,19 +546,19 @@ final class DiaryStore: ObservableObject {
     var onThisDayEntries: [DiaryEntry] {
         let cal = Calendar.current
         let today = cal.dateComponents([.year, .month, .day], from: Date())
-        return entries.filter { entry in
+        return activeEntries.filter { entry in
             let comp = cal.dateComponents([.year, .month, .day], from: entry.date)
             return comp.month == today.month && comp.day == today.day && comp.year != today.year
         }.sorted { $0.date > $1.date }
     }
 
     var allTags: [String] {
-        Array(Set(entries.flatMap { $0.tags })).sorted()
+        Array(Set(activeEntries.flatMap { $0.tags })).sorted()
     }
 
     var tagRanking: [TagStat] {
         var counts: [String: Int] = [:]
-        for tag in entries.flatMap({ $0.tags }) {
+        for tag in activeEntries.flatMap({ $0.tags }) {
             counts[tag, default: 0] += 1
         }
         return counts
@@ -342,30 +569,30 @@ final class DiaryStore: ObservableObject {
     // MARK: - Streaks & Statistics
 
     var totalWords: Int {
-        entries.reduce(0) { $0 + $1.wordCount }
+        activeEntries.reduce(0) { $0 + $1.wordCount }
     }
 
     var totalPhotos: Int {
-        entries.reduce(0) { $0 + $1.photoFilenames.count }
+        activeEntries.reduce(0) { $0 + $1.photoFilenames.count }
     }
 
     var totalAudioCount: Int {
-        entries.reduce(0) { $0 + $1.audioAttachments.count }
+        activeEntries.reduce(0) { $0 + $1.audioAttachments.count }
     }
 
     var favoriteCount: Int {
-        entries.filter { $0.isFavorite }.count
+        activeEntries.filter { $0.isFavorite }.count
     }
 
     var entriesThisWeek: Int {
         let cal = Calendar.current
         guard let weekStart = cal.dateInterval(of: .weekOfYear, for: Date())?.start else { return 0 }
-        return entries.filter { $0.date >= weekStart }.count
+        return activeEntries.filter { $0.date >= weekStart }.count
     }
 
     var uniqueEntryDays: Set<Date> {
         let cal = Calendar.current
-        return Set(entries.map { cal.startOfDay(for: $0.date) })
+        return Set(activeEntries.map { cal.startOfDay(for: $0.date) })
     }
 
     var currentStreak: Int {
@@ -408,17 +635,18 @@ final class DiaryStore: ObservableObject {
     }
 
     var averageMoodScore: Double {
-        guard !entries.isEmpty else { return 0 }
-        let sum = entries.reduce(0.0) { $0 + $1.mood.score }
-        return sum / Double(entries.count)
+        let list = activeEntries
+        guard !list.isEmpty else { return 0 }
+        return list.reduce(0.0) { $0 + $1.mood.score } / Double(list.count)
     }
 
     func recentDailyStats(days: Int) -> [DailyWordStat] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
+        let list = activeEntries
         return (0..<days).reversed().compactMap { offset -> DailyWordStat? in
             guard let date = cal.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let dayEntries = entries.filter { cal.isDate($0.date, inSameDayAs: date) }
+            let dayEntries = list.filter { cal.isDate($0.date, inSameDayAs: date) }
             return DailyWordStat(
                 date: date,
                 wordCount: dayEntries.reduce(0) { $0 + $1.wordCount },
@@ -429,7 +657,7 @@ final class DiaryStore: ObservableObject {
 
     var moodDistribution: [MoodDistributionItem] {
         var counts: [DiaryMood: Int] = [:]
-        for entry in entries {
+        for entry in activeEntries {
             counts[entry.mood, default: 0] += 1
         }
         return counts
@@ -440,7 +668,7 @@ final class DiaryStore: ObservableObject {
     func moodTrend(days: Int) -> [MoodTrendPoint] {
         let cal = Calendar.current
         guard let cutoff = cal.date(byAdding: .day, value: -days, to: Date()) else { return [] }
-        return entries
+        return activeEntries
             .filter { $0.date >= cutoff }
             .sorted { $0.date < $1.date }
             .map { MoodTrendPoint(date: $0.date, score: $0.mood.score, mood: $0.mood) }
@@ -449,12 +677,12 @@ final class DiaryStore: ObservableObject {
     func heatmapDays(weeks: Int = 12) -> [[HeatmapDay]] {
         let cal = Calendar.current
         let today = cal.startOfDay(for: Date())
-        let weekday = cal.component(.weekday, from: today) // 1=Sun .. 7=Sat
+        let weekday = cal.component(.weekday, from: today)
         let daysToEndOfWeek = 7 - weekday
         guard let lastCellDate = cal.date(byAdding: .day, value: daysToEndOfWeek, to: today) else { return [] }
         let totalCells = weeks * 7
         var countsByDay: [Date: Int] = [:]
-        for entry in entries {
+        for entry in activeEntries {
             let day = cal.startOfDay(for: entry.date)
             countsByDay[day, default: 0] += 1
         }
@@ -479,17 +707,81 @@ final class DiaryStore: ObservableObject {
         return columns
     }
 
+    func wrappedSummary(period: WrappedPeriod) -> WrappedSummary {
+        let cal = Calendar.current
+        let now = Date()
+        let filtered = activeEntries.filter { entry in
+            switch period {
+            case .thisMonth:
+                return cal.isDate(entry.date, equalTo: now, toGranularity: .month)
+            case .thisYear:
+                return cal.isDate(entry.date, equalTo: now, toGranularity: .year)
+            }
+        }
+
+        let label: String = {
+            let f = DateFormatter()
+            f.locale = DiaryDateFormatter.chineseLocale
+            f.dateFormat = period == .thisMonth ? "yyyy年M月" : "yyyy年度"
+            return f.string(from: now)
+        }()
+
+        let words = filtered.reduce(0) { $0 + $1.wordCount }
+        let days = Set(filtered.map { cal.startOfDay(for: $0.date) }).count
+        let photos = filtered.reduce(0) { $0 + $1.photoFilenames.count }
+        let audios = filtered.reduce(0) { $0 + $1.audioAttachments.count }
+
+        var moodCounts: [DiaryMood: Int] = [:]
+        var hourCounts: [Int: Int] = [:]
+        var tagCounts: [String: Int] = [:]
+        var locCounts: [String: Int] = [:]
+
+        for e in filtered {
+            moodCounts[e.mood, default: 0] += 1
+            let h = cal.component(.hour, from: e.date)
+            hourCounts[h, default: 0] += 1
+            for t in e.tags { tagCounts[t, default: 0] += 1 }
+            if let name = e.location?.name, !name.isEmpty {
+                locCounts[name, default: 0] += 1
+            }
+        }
+
+        let dominantMood = moodCounts.max(by: { $0.value < $1.value })?.key
+        let peakHour = hourCounts.max(by: { $0.value < $1.value })?.key ?? 21
+        let peakLabel = "\(DiaryDateFormatter.timeOfDayLabel(for: peakHour)) (\(String(format: "%02d:00", peakHour)))"
+        let topTag = tagCounts.max(by: { $0.value < $1.value })?.key
+        let topLoc = locCounts.max(by: { $0.value < $1.value })?.key
+        let highlight = filtered.filter { !$0.isSealed }.max(by: { $0.wordCount < $1.wordCount })
+        let avgMood = filtered.isEmpty ? 0 : filtered.reduce(0.0) { $0 + $1.mood.score } / Double(filtered.count)
+
+        return WrappedSummary(
+            periodLabel: label,
+            entryCount: filtered.count,
+            totalWords: words,
+            activeDays: days,
+            photoCount: photos,
+            audioCount: audios,
+            dominantMood: dominantMood,
+            peakHourLabel: peakLabel,
+            topTag: topTag,
+            topLocation: topLoc,
+            highlightEntry: highlight,
+            averageMoodScore: avgMood
+        )
+    }
+
     // MARK: - Export & Import
 
     func exportJSONBackupFile() -> URL? {
         let archive = DiaryBackupArchive(
-            version: 1,
+            version: 2,
             exportedAt: Date(),
             notebooks: notebooks,
-            entries: entries.sorted { $0.date > $1.date }
+            entries: activeEntries.sorted { $0.date > $1.date },
+            customTemplates: customTemplates
         )
         guard let data = try? encoder.encode(archive) else { return nil }
-        let url = fm.temporaryDirectory.appendingPathComponent("ShiGuangDiary_Backup_\(Int(Date().timeIntervalSince1970)).json")
+        let url = fm.temporaryDirectory.appendingPathComponent("ShiGuangDiary_Backup_v2_\(Int(Date().timeIntervalSince1970)).json")
         do {
             try data.write(to: url, options: .atomic)
             return url
@@ -512,6 +804,14 @@ final class DiaryStore: ObservableObject {
         let existingNotebookIds = Set(notebooks.map { $0.id })
         for nb in archive.notebooks where !existingNotebookIds.contains(nb.id) {
             notebooks.append(nb)
+        }
+
+        if let importedTemplates = archive.customTemplates {
+            let existingTemplateIds = Set(customTemplates.map { $0.id })
+            for tpl in importedTemplates where !existingTemplateIds.contains(tpl.id) {
+                customTemplates.append(tpl)
+            }
+            saveTemplates()
         }
 
         let existingEntryIds = Set(entries.map { $0.id })
@@ -544,12 +844,12 @@ final class DiaryStore: ObservableObject {
             lines.append("- **标签**：\(entry.tags.map { "#\($0)" }.joined(separator: " "))")
         }
         lines.append("")
-        lines.append(entry.content)
+        lines.append(entry.isSealed ? "（此为尚未启封的时光胶囊）" : entry.content)
         return lines.joined(separator: "\n")
     }
 
     func exportMarkdownBundleFile() -> URL? {
-        let sorted = entries.sorted { $0.date > $1.date }
+        let sorted = activeEntries.sorted { $0.date > $1.date }
         let header = "# 拾光日记导出\n\n> 共 \(sorted.count) 篇日记 · 总计 \(totalWords) 字\n\n---\n\n"
         let body = sorted.map { markdown(for: $0) }.joined(separator: "\n\n---\n\n")
         let full = header + body
@@ -562,32 +862,49 @@ final class DiaryStore: ObservableObject {
         }
     }
 
+    func exportPlainTextBundleFile() -> URL? {
+        let sorted = activeEntries.sorted { $0.date > $1.date }
+        let sections = sorted.map { entry in
+            """
+            【\(DiaryDateFormatter.fullDate(entry.date)) \(DiaryDateFormatter.timeOnly(entry.date))】\(entry.mood.emoji) \(entry.mood.label)
+            标题：\(entry.displayTitle)
+            \(entry.isSealed ? "（时光胶囊尚未启封）" : entry.previewText)
+            """
+        }
+        let content = "拾光日记导出（共 \(sorted.count) 篇）\n" + String(repeating: "=", count: 24) + "\n\n" + sections.joined(separator: "\n\n" + String(repeating: "-", count: 20) + "\n\n")
+        let url = fm.temporaryDirectory.appendingPathComponent("ShiGuangDiary_Export.txt")
+        do {
+            try content.data(using: .utf8)?.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
+        }
+    }
+
     func exportPDFFile(for entry: DiaryEntry) -> URL? {
-        let pageWidth: CGFloat = 595.2   // A4 points
+        let pageWidth: CGFloat = 595.2
         let pageHeight: CGFloat = 841.8
         let margin: CGFloat = 48
         let contentWidth = pageWidth - margin * 2
 
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
-        let url = fm.temporaryDirectory.appendingPathComponent("\(entry.displayTitle.prefix(20))_\(Int(entry.date.timeIntervalSince1970)).pdf")
+        let safeTitle = entry.displayTitle.replacingOccurrences(of: "/", with: "_").prefix(20)
+        let url = fm.temporaryDirectory.appendingPathComponent("\(safeTitle)_\(Int(entry.date.timeIntervalSince1970)).pdf")
 
         let data = renderer.pdfData { ctx in
             ctx.beginPage()
             var y: CGFloat = margin
 
-            // Warm cream tint background
             UIColor(red: 0.98, green: 0.96, blue: 0.93, alpha: 1.0).setFill()
             UIRectFill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
 
-            // Brand header
             let brandAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 11, weight: .medium),
                 .foregroundColor: UIColor(red: 0.78, green: 0.43, blue: 0.29, alpha: 1.0)
             ]
-            "拾光日记 · SHIGUANG DIARY".draw(at: CGPoint(x: margin, y: y), withAttributes: brandAttrs)
+            "拾光日记 · SHIGUANG DIARY v2.0".draw(at: CGPoint(x: margin, y: y), withAttributes: brandAttrs)
             y += 28
 
-            // Title
             let titleAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 24, weight: .bold),
                 .foregroundColor: UIColor(red: 0.17, green: 0.13, blue: 0.11, alpha: 1.0)
@@ -597,7 +914,6 @@ final class DiaryStore: ObservableObject {
             titleStr.draw(in: CGRect(x: margin, y: y, width: contentWidth, height: titleRect.height + 4))
             y += titleRect.height + 14
 
-            // Metadata line
             var metaParts = [
                 DiaryDateFormatter.fullDate(entry.date),
                 "\(entry.mood.emoji) \(entry.mood.label)"
@@ -611,12 +927,10 @@ final class DiaryStore: ObservableObject {
             metaParts.joined(separator: "  ·  ").draw(at: CGPoint(x: margin, y: y), withAttributes: metaAttrs)
             y += 26
 
-            // Divider
             UIColor(red: 0.88, green: 0.82, blue: 0.76, alpha: 1.0).setFill()
             UIRectFill(CGRect(x: margin, y: y, width: contentWidth, height: 1))
             y += 22
 
-            // Body text (paginated)
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineSpacing = 7
             let bodyAttrs: [NSAttributedString.Key: Any] = [
@@ -624,9 +938,8 @@ final class DiaryStore: ObservableObject {
                 .foregroundColor: UIColor(red: 0.20, green: 0.16, blue: 0.14, alpha: 1.0),
                 .paragraphStyle: paragraph
             ]
-            let bodyStr = entry.content.replacingOccurrences(of: "**", with: "")
-            let framesetter = bodyStr as NSString
-            let lines = framesetter.components(separatedBy: "\n")
+            let bodyStr = (entry.isSealed ? "这封时光胶囊尚未到启封日期。" : entry.content).replacingOccurrences(of: "**", with: "")
+            let lines = (bodyStr as NSString).components(separatedBy: "\n")
             for line in lines {
                 let text = line.isEmpty ? " " : line
                 let attr = NSAttributedString(string: text, attributes: bodyAttrs)
@@ -641,21 +954,22 @@ final class DiaryStore: ObservableObject {
                 y += rect.height + 6
             }
 
-            // Photos appended cleanly
-            for filename in entry.photoFilenames {
-                guard let img = loadPhoto(filename: filename) else { continue }
-                let aspect = img.size.height / max(img.size.width, 1)
-                let drawWidth = min(contentWidth, 420)
-                let drawHeight = min(drawWidth * aspect, 300)
-                if y + drawHeight + 16 > pageHeight - margin {
-                    ctx.beginPage()
-                    UIColor(red: 0.98, green: 0.96, blue: 0.93, alpha: 1.0).setFill()
-                    UIRectFill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
-                    y = margin
+            if !entry.isSealed {
+                for filename in entry.photoFilenames {
+                    guard let img = loadPhoto(filename: filename) else { continue }
+                    let aspect = img.size.height / max(img.size.width, 1)
+                    let drawWidth = min(contentWidth, 420)
+                    let drawHeight = min(drawWidth * aspect, 300)
+                    if y + drawHeight + 16 > pageHeight - margin {
+                        ctx.beginPage()
+                        UIColor(red: 0.98, green: 0.96, blue: 0.93, alpha: 1.0).setFill()
+                        UIRectFill(CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight))
+                        y = margin
+                    }
+                    y += 12
+                    img.draw(in: CGRect(x: margin, y: y, width: drawWidth, height: drawHeight))
+                    y += drawHeight + 10
                 }
-                y += 12
-                img.draw(in: CGRect(x: margin, y: y, width: drawWidth, height: drawHeight))
-                y += drawHeight + 10
             }
         }
 

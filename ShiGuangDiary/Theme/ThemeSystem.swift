@@ -42,6 +42,35 @@ extension Color {
     }
 }
 
+// MARK: - Haptic Feedback Helper
+
+enum Haptics {
+    static func light(enabled: Bool = true) {
+        guard enabled else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func medium(enabled: Bool = true) {
+        guard enabled else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    static func success(enabled: Bool = true) {
+        guard enabled else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    static func warning(enabled: Bool = true) {
+        guard enabled else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
+
+    static func error(enabled: Bool = true) {
+        guard enabled else { return }
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+}
+
 // MARK: - Theme Palette
 
 struct ThemePalette {
@@ -53,6 +82,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#2F7D6D", dark: "#58B39F")
         case .twilightIris: return Color(light: "#7158A8", dark: "#A992E2")
         case .seaSalt: return Color(light: "#2D72A4", dark: "#63A9DC")
+        case .sunsetSakura: return Color(light: "#C25975", dark: "#EC8FA6")
         case .obsidianInk: return Color(light: "#2B2D33", dark: "#E4E6EB")
         }
     }
@@ -63,6 +93,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#8CB89A", dark: "#4A826F")
         case .twilightIris: return Color(light: "#C78FA6", dark: "#A56E8C")
         case .seaSalt: return Color(light: "#75B4CE", dark: "#4689A8")
+        case .sunsetSakura: return Color(light: "#EFA07B", dark: "#D17F66")
         case .obsidianInk: return Color(light: "#6E737D", dark: "#8C919B")
         }
     }
@@ -73,6 +104,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#F2F6F2", dark: "#111715")
         case .twilightIris: return Color(light: "#F5F2F9", dark: "#16131D")
         case .seaSalt: return Color(light: "#F2F6FA", dark: "#10161D")
+        case .sunsetSakura: return Color(light: "#FAF3F4", dark: "#1A1316")
         case .obsidianInk: return Color(light: "#F6F6F7", dark: "#0D0E10")
         }
     }
@@ -83,6 +115,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#FFFFFF", dark: "#1A231F")
         case .twilightIris: return Color(light: "#FFFFFF", dark: "#211C2B")
         case .seaSalt: return Color(light: "#FFFFFF", dark: "#18222C")
+        case .sunsetSakura: return Color(light: "#FFFCFD", dark: "#251B1F")
         case .obsidianInk: return Color(light: "#FFFFFF", dark: "#17191D")
         }
     }
@@ -93,6 +126,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#E6EFE8", dark: "#222E29")
         case .twilightIris: return Color(light: "#ECE6F4", dark: "#2B2438")
         case .seaSalt: return Color(light: "#E5EEF6", dark: "#202D3A")
+        case .sunsetSakura: return Color(light: "#F4E6EA", dark: "#312429")
         case .obsidianInk: return Color(light: "#ECEDEF", dark: "#22252B")
         }
     }
@@ -103,6 +137,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#1B2923", dark: "#E6F0EB")
         case .twilightIris: return Color(light: "#261E35", dark: "#F0EBF8")
         case .seaSalt: return Color(light: "#1A2836", dark: "#E8F0F7")
+        case .sunsetSakura: return Color(light: "#301E24", dark: "#F8ECF0")
         case .obsidianInk: return Color(light: "#141619", dark: "#F2F3F5")
         }
     }
@@ -113,6 +148,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#5A7066", dark: "#96ACA1")
         case .twilightIris: return Color(light: "#6E6182", dark: "#ABA0BC")
         case .seaSalt: return Color(light: "#596E82", dark: "#95AABF")
+        case .sunsetSakura: return Color(light: "#85626D", dark: "#BEA0A9")
         case .obsidianInk: return Color(light: "#646973", dark: "#999FA9")
         }
     }
@@ -123,6 +159,7 @@ struct ThemePalette {
         case .sereneForest: return Color(light: "#D7E4DA", dark: "#293831")
         case .twilightIris: return Color(light: "#E1D9ED", dark: "#352C44")
         case .seaSalt: return Color(light: "#D7E3EE", dark: "#273747")
+        case .sunsetSakura: return Color(light: "#EBD5DC", dark: "#3D2B31")
         case .obsidianInk: return Color(light: "#E1E3E6", dark: "#2A2E35")
         }
     }
@@ -141,11 +178,11 @@ struct ThemePalette {
         case .sereneForest: return [Color(hex: "#2F7D6D"), Color(hex: "#8CB89A"), Color(hex: "#F2F6F2")]
         case .twilightIris: return [Color(hex: "#7158A8"), Color(hex: "#C78FA6"), Color(hex: "#F5F2F9")]
         case .seaSalt: return [Color(hex: "#2D72A4"), Color(hex: "#75B4CE"), Color(hex: "#F2F6FA")]
+        case .sunsetSakura: return [Color(hex: "#C25975"), Color(hex: "#EFA07B"), Color(hex: "#FAF3F4")]
         case .obsidianInk: return [Color(hex: "#2B2D33"), Color(hex: "#6E737D"), Color(hex: "#E5E7EB")]
         }
     }
 
-    /// Foreground text color suitable when placed directly on `accent`
     var onAccent: Color {
         theme == .obsidianInk ? Color(light: "#FFFFFF", dark: "#111214") : .white
     }
@@ -164,6 +201,33 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - Soft Ambient Background
+
+struct AmbientBackgroundView: View {
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        ZStack {
+            palette.background.ignoresSafeArea()
+            GeometryReader { geo in
+                Circle()
+                    .fill(palette.accent.opacity(0.085))
+                    .frame(width: geo.size.width * 0.9, height: geo.size.width * 0.9)
+                    .blur(radius: 75)
+                    .offset(x: -geo.size.width * 0.35, y: -geo.size.height * 0.22)
+
+                Circle()
+                    .fill(palette.accentSecondary.opacity(0.09))
+                    .frame(width: geo.size.width * 0.85, height: geo.size.width * 0.85)
+                    .blur(radius: 80)
+                    .offset(x: geo.size.width * 0.48, y: geo.size.height * 0.08)
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 // MARK: - Reusable Card & Shadow Modifiers
 
 struct EditorialCardModifier: ViewModifier {
@@ -178,9 +242,9 @@ struct EditorialCardModifier: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(palette.border.opacity(0.65), lineWidth: 0.8)
+                    .stroke(palette.border.opacity(0.68), lineWidth: 0.8)
             )
-            .shadow(color: Color.black.opacity(0.045), radius: 12, x: 0, y: 5)
+            .shadow(color: Color.black.opacity(0.048), radius: 13, x: 0, y: 5)
     }
 }
 
@@ -203,6 +267,13 @@ enum DiaryDateFormatter {
         let f = DateFormatter()
         f.locale = chineseLocale
         f.dateFormat = "yyyy年M月d日 EEEE"
+        return f.string(from: date)
+    }
+
+    static func shortFullDate(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = chineseLocale
+        f.dateFormat = "yyyy年M月d日"
         return f.string(from: date)
     }
 
@@ -263,6 +334,17 @@ enum DiaryDateFormatter {
         case 13..<18: return "下午好"
         case 18..<23: return "晚上好"
         default: return "夜深了"
+        }
+    }
+
+    static func timeOfDayLabel(for hour: Int) -> String {
+        switch hour {
+        case 5..<10: return "清晨"
+        case 10..<12: return "上午"
+        case 12..<14: return "午间"
+        case 14..<18: return "午后"
+        case 18..<22: return "夜晚"
+        default: return "深夜"
         }
     }
 

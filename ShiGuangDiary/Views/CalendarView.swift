@@ -12,7 +12,7 @@ struct CalendarView: View {
     private let weekdayLabels = ["日", "一", "二", "三", "四", "五", "六"]
 
     private var monthEntriesCount: Int {
-        store.entries.filter {
+        store.activeEntries.filter {
             calendar.isDate($0.date, equalTo: displayedMonth, toGranularity: .month)
         }.count
     }
@@ -197,7 +197,7 @@ struct CalendarView: View {
                     Color.clear.frame(height: 92)
                 }
             }
-            .background(palette.background.ignoresSafeArea())
+            .background(AmbientBackgroundView())
             .navigationBarHidden(true)
         }
     }

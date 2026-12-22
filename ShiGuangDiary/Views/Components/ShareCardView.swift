@@ -2,9 +2,10 @@ import SwiftUI
 import UIKit
 
 enum PosterStyle: String, CaseIterable, Identifiable {
-    case warmPaper = "暖纸信笺"
-    case twilightNight = "暮光暗夜"
-    case editorial = "杂志留白"
+    case warmPaper = "暖纸"
+    case twilightNight = "暗夜"
+    case editorial = "杂志"
+    case polaroid = "拍立得"
 
     var id: String { rawValue }
 }
@@ -44,7 +45,6 @@ struct ShareCardSheet: View {
                 }
 
                 VStack(spacing: 12) {
-                    // Style selector
                     Picker("海报风格", selection: $selectedStyle) {
                         ForEach(PosterStyle.allCases) { style in
                             Text(style.rawValue).tag(style)
@@ -69,6 +69,7 @@ struct ShareCardSheet: View {
                         Button {
                             if let img = renderPoster() {
                                 UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+                                Haptics.success(enabled: store.hapticsEnabled)
                                 store.showToast("已保存海报到相册 🖼️")
                             }
                         } label: {
@@ -102,7 +103,7 @@ struct ShareCardSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: -4)
             }
-            .background(palette.background.ignoresSafeArea())
+            .background(AmbientBackgroundView())
             .navigationTitle("生成日记卡片")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -151,7 +152,7 @@ struct SharePosterCanvas: View {
                 LinearGradient(colors: [Color(hex: "#FCF7F0"), Color(hex: "#F2E7D8")], startPoint: .topLeading, endPoint: .bottomTrailing)
             case .twilightNight:
                 LinearGradient(colors: [Color(hex: "#2B212A"), Color(hex: "#18151D")], startPoint: .topLeading, endPoint: .bottomTrailing)
-            case .editorial:
+            case .editorial, .polaroid:
                 Color.white
             }
         }
@@ -170,8 +171,76 @@ struct SharePosterCanvas: View {
     }
 
     var body: some View {
+        if style == .polaroid {
+            polaroidBody
+        } else {
+            standardBody
+        }
+    }
+
+    private var polaroidBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let photo = coverPhoto {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(height: 240)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [entry.mood.color.opacity(0.28), Color(hex: "#F8EEE4")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                    .frame(height: 190)
+                    VStack(spacing: 10) {
+                        Text(entry.mood.emoji)
+                            .font(.system(size: 56))
+                        Text(entry.displayTitle)
+                            .font(.system(size: 18, weight: .bold, design: .serif))
+                            .foregroundColor(Color(hex: "#2B211B"))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 18)
+                    }
+                }
+            }
+
+            if coverPhoto != nil {
+                Text(entry.displayTitle)
+                    .font(.system(size: 18, weight: .bold, design: .serif))
+                    .foregroundColor(primaryColor)
+            }
+
+            Text(entry.previewText)
+                .font(.system(size: 13, design: .serif))
+                .foregroundColor(primaryColor.opacity(0.84))
+                .lineSpacing(6)
+                .lineLimit(6)
+
+            HStack {
+                Text("\(DiaryDateFormatter.shortFullDate(entry.date)) · \(entry.mood.emoji)")
+                    .font(.system(size: 11, weight: .medium, design: .serif))
+                    .italic()
+                    .foregroundColor(secondaryColor)
+                Spacer()
+                Text("拾光日记")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(accentColor)
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+        }
+        .padding(16)
+        .padding(.bottom, 12)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading, spacing: 18) {
-            // Top date emblem
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(DiaryDateFormatter.dayNumber(entry.date))

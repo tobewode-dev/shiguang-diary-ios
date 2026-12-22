@@ -12,6 +12,8 @@ struct EditorLaunchContext: Identifiable {
     let date: Date?
     let template: WritingTemplate?
     let prompt: DailyPrompt?
+    let isTimeCapsule: Bool
+    let resumeDraft: Bool
 }
 
 struct ContentView: View {
@@ -26,12 +28,24 @@ struct ContentView: View {
             Group {
                 switch selectedTab {
                 case .journal:
-                    JournalFeedView { template, prompt in
-                        editorContext = EditorLaunchContext(date: Date(), template: template, prompt: prompt)
+                    JournalFeedView { template, prompt, isCapsule, resumeDraft in
+                        editorContext = EditorLaunchContext(
+                            date: Date(),
+                            template: template,
+                            prompt: prompt,
+                            isTimeCapsule: isCapsule,
+                            resumeDraft: resumeDraft
+                        )
                     }
                 case .calendar:
                     CalendarView { targetDate in
-                        editorContext = EditorLaunchContext(date: targetDate, template: nil, prompt: nil)
+                        editorContext = EditorLaunchContext(
+                            date: targetDate,
+                            template: nil,
+                            prompt: nil,
+                            isTimeCapsule: false,
+                            resumeDraft: false
+                        )
                     }
                 case .insights:
                     InsightsView()
@@ -41,12 +55,10 @@ struct ContentView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Floating custom tab bar with center compose button
             floatingTabBar
                 .padding(.horizontal, 18)
                 .padding(.bottom, 10)
 
-            // Floating Toast Banner
             if let message = store.toastMessage {
                 VStack {
                     Text(message)
@@ -54,7 +66,7 @@ struct ContentView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 10)
-                        .background(Color.black.opacity(0.82))
+                        .background(Color.black.opacity(0.84))
                         .clipShape(Capsule())
                         .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
                         .padding(.top, 12)
@@ -70,7 +82,9 @@ struct ContentView: View {
                 existingEntry: nil,
                 initialDate: ctx.date,
                 initialTemplate: ctx.template,
-                initialPrompt: ctx.prompt
+                initialPrompt: ctx.prompt,
+                startAsTimeCapsule: ctx.isTimeCapsule,
+                resumeDraft: ctx.resumeDraft
             )
         }
     }
@@ -80,11 +94,15 @@ struct ContentView: View {
             tabButton(tab: .journal, icon: "text.book.closed.fill", label: "日记")
             tabButton(tab: .calendar, icon: "calendar", label: "日历")
 
-            // Center Floating Compose Button
             Button {
-                let impact = UIImpactFeedbackGenerator(style: .medium)
-                impact.impactOccurred()
-                editorContext = EditorLaunchContext(date: Date(), template: nil, prompt: nil)
+                Haptics.medium(enabled: store.hapticsEnabled)
+                editorContext = EditorLaunchContext(
+                    date: Date(),
+                    template: nil,
+                    prompt: nil,
+                    isTimeCapsule: false,
+                    resumeDraft: false
+                )
             } label: {
                 ZStack {
                     Circle()
@@ -122,6 +140,7 @@ struct ContentView: View {
     private func tabButton(tab: MainTab, icon: String, label: String) -> some View {
         let isActive = selectedTab == tab
         return Button {
+            Haptics.light(enabled: store.hapticsEnabled)
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                 selectedTab = tab
             }

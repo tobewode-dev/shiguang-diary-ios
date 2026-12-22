@@ -3,6 +3,7 @@ import Foundation
 enum SampleData {
     static let templates: [WritingTemplate] = [
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222201")!,
             name: "每日感恩",
             icon: "heart.text.square.fill",
             colorHex: "#E86A5E",
@@ -20,9 +21,11 @@ enum SampleData {
             ## 给明天的一句温柔提醒
             """,
             suggestedMood: .grateful,
-            suggestedTags: ["感恩", "日常"]
+            suggestedTags: ["感恩", "日常"],
+            isBuiltIn: true
         ),
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222202")!,
             name: "睡前复盘",
             icon: "moon.stars.fill",
             colorHex: "#6D5B97",
@@ -43,9 +46,11 @@ enum SampleData {
             ## 此刻的心情总结
             """,
             suggestedMood: .calm,
-            suggestedTags: ["复盘", "晚安"]
+            suggestedTags: ["复盘", "晚安"],
+            isBuiltIn: true
         ),
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222203")!,
             name: "旅行游记",
             icon: "airplane",
             colorHex: "#2F7D6D",
@@ -64,9 +69,11 @@ enum SampleData {
             > 
             """,
             suggestedMood: .joyful,
-            suggestedTags: ["旅行", "风景"]
+            suggestedTags: ["旅行", "风景"],
+            isBuiltIn: true
         ),
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222204")!,
             name: "阅读笔记",
             icon: "book.closed.fill",
             colorHex: "#3B70A2",
@@ -85,9 +92,11 @@ enum SampleData {
             - 
             """,
             suggestedMood: .inspired,
-            suggestedTags: ["阅读", "思考"]
+            suggestedTags: ["阅读", "思考"],
+            isBuiltIn: true
         ),
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222205")!,
             name: "灵感速记",
             icon: "lightbulb.fill",
             colorHex: "#D49B35",
@@ -104,9 +113,11 @@ enum SampleData {
             - [ ] 
             """,
             suggestedMood: .inspired,
-            suggestedTags: ["灵感", "创意"]
+            suggestedTags: ["灵感", "创意"],
+            isBuiltIn: true
         ),
         WritingTemplate(
+            id: UUID(uuidString: "22222222-2222-2222-2222-222222222206")!,
             name: "情绪树洞",
             icon: "cloud.rain.fill",
             colorHex: "#6366F1",
@@ -123,7 +134,8 @@ enum SampleData {
             - [ ] 
             """,
             suggestedMood: .anxious,
-            suggestedTags: ["树洞", "自我关怀"]
+            suggestedTags: ["树洞", "自我关怀"],
+            isBuiltIn: true
         )
     ]
 
@@ -137,7 +149,9 @@ enum SampleData {
         DailyPrompt(id: 7, category: "温柔连接", question: "最近一次发自内心的大笑，是和谁一起、因为什么？", icon: "sun.max.fill"),
         DailyPrompt(id: 8, category: "未来信件", question: "给三个月后的自己留一个小问题或小愿望吧。", icon: "envelope.fill"),
         DailyPrompt(id: 9, category: "能量来源", question: "最近是什么悄悄消耗了你的精力，又是什么在帮你回血？", icon: "bolt.heart.fill"),
-        DailyPrompt(id: 10, category: "城市观察", question: "今天路上遇到的天空、灯光或行人的表情，是什么颜色的？", icon: "cloud.sun.fill")
+        DailyPrompt(id: 10, category: "城市观察", question: "今天路上遇到的天空、灯光或行人的表情，是什么颜色的？", icon: "cloud.sun.fill"),
+        DailyPrompt(id: 11, category: "微小进步", question: "今天有没有哪一件小小的事情，是你比昨天做得更好的一步？", icon: "chart.line.uptrend.xyaxis"),
+        DailyPrompt(id: 12, category: "心动歌单", question: "如果为今天配一首背景音乐，你会选哪首歌，为什么？", icon: "music.note")
     ]
 
     static func promptOfTheDay(for date: Date = Date()) -> DailyPrompt {
@@ -154,6 +168,7 @@ enum SampleData {
         }
 
         let oneYearAgo = cal.date(byAdding: .year, value: -1, to: now) ?? daysAgo(365)
+        let thirtyDaysLater = cal.date(byAdding: .day, value: 30, to: now) ?? now
 
         return [
             DiaryEntry(
@@ -181,6 +196,25 @@ enum SampleData {
                 location: DiaryLocation(name: "静安区 · 愚园路", latitude: nil, longitude: nil),
                 isFavorite: true,
                 isPinned: true
+            ),
+            DiaryEntry(
+                title: "写给 30 天后的自己：愿你依旧从容",
+                content: """
+                你好呀，一个月后的自己！
+
+                当你拆开这封时光胶囊的时候，希望这阵子让你悬着心的事情已经有了温柔的答案。无论结果如何，请记得给自己一个拥抱——你已经做得足够好了。
+
+                到时候别忘了去吃一顿喜欢的晚餐，再写下这 30 天最让你骄傲的一件小事吧。
+                """,
+                date: daysAgo(0, hour: 10, minute: 20),
+                updatedAt: daysAgo(0, hour: 10, minute: 20),
+                mood: .grateful,
+                moodIntensity: 5,
+                weather: .sunny,
+                notebookId: Notebook.defaultReflectionId,
+                tags: ["时光胶囊", "未来"],
+                isFavorite: false,
+                unlockDate: thirtyDaysLater
             ),
             DiaryEntry(
                 title: "海风吹散了积累一周的疲惫",

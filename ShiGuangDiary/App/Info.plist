@@ -36,6 +36,8 @@
 	<string>用于将您生成的精美日记分享卡片保存到系统相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于从系统相册选取照片添加到您的日记中。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>用于在写日记时将您的语音实时转写为文字。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

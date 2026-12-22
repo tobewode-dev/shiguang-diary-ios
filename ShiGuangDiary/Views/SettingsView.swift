@@ -11,13 +11,14 @@ struct SettingsView: View {
     @State private var exportFileURL: URL?
     @State private var showingImportPicker = false
     @State private var showingClearConfirm = false
+    @State private var showingOnboarding = false
+    @State private var showingChangelog = false
     @State private var reminderTime: Date = Date()
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    // Header & Profile card
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("设置与偏好")
@@ -54,7 +55,7 @@ struct SettingsView: View {
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(palette.primaryText)
 
-                                Text("共 \(store.entries.count) 篇日记 · \(store.totalWords) 字")
+                                Text("共 \(store.activeEntries.count) 篇日记 · \(store.totalWords) 字")
                                     .font(.system(size: 12))
                                     .foregroundColor(palette.secondaryText)
                             }
@@ -83,9 +84,9 @@ struct SettingsView: View {
                     .editorialCard(padding: 16, cornerRadius: 20)
                     .padding(.horizontal, 16)
 
-                    // Theme Swatch Picker
+                    // Theme Swatch Picker (6 themes in v2.0)
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("配色主题")
+                        Text("配色主题（\(DiaryTheme.allCases.count) 套）")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(palette.primaryText)
 
@@ -95,6 +96,7 @@ struct SettingsView: View {
                                     let preview = ThemePalette(theme: theme)
                                     let isSelected = store.settings.theme == theme
                                     Button {
+                                        Haptics.light(enabled: store.hapticsEnabled)
                                         withAnimation(.spring(response: 0.35)) {
                                             store.settings.theme = theme
                                             store.saveSettings()
@@ -156,9 +158,9 @@ struct SettingsView: View {
                     .editorialCard(padding: 16, cornerRadius: 20)
                     .padding(.horizontal, 16)
 
-                    // Typography Card
+                    // Typography & Experience
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("排版与阅读")
+                        Text("排版与体验")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(palette.primaryText)
 
@@ -196,16 +198,19 @@ struct SettingsView: View {
                         Text("预览：愿你每天都有值得被写下来的温柔时刻。")
                             .font(.system(size: store.settings.fontSize, design: store.settings.fontStyle.design))
                             .foregroundColor(palette.secondaryText)
-                            .padding(.top, 2)
 
                         Divider()
 
                         Toggle("卡片显示字数", isOn: Binding(
                             get: { store.settings.showWordCount },
-                            set: {
-                                store.settings.showWordCount = $0
-                                store.saveSettings()
-                            }
+                            set: { store.settings.showWordCount = $0; store.saveSettings() }
+                        ))
+                        .font(.system(size: 14, weight: .medium))
+                        .tint(palette.accent)
+
+                        Toggle("触觉震动反馈", isOn: Binding(
+                            get: { store.hapticsEnabled },
+                            set: { store.settings.enableHaptics = $0; store.saveSettings() }
                         ))
                         .font(.system(size: 14, weight: .medium))
                         .tint(palette.accent)
@@ -242,10 +247,7 @@ struct SettingsView: View {
                         if store.settings.appLockEnabled {
                             Toggle(isOn: Binding(
                                 get: { store.settings.useBiometrics },
-                                set: {
-                                    store.settings.useBiometrics = $0
-                                    store.saveSettings()
-                                }
+                                set: { store.settings.useBiometrics = $0; store.saveSettings() }
                             )) {
                                 Label("启用 \(lockManager.biometricTypeName)", systemImage: lockManager.biometricSymbol)
                                     .font(.system(size: 14, weight: .medium))
@@ -262,9 +264,7 @@ struct SettingsView: View {
                                         .font(.system(size: 14, weight: .medium))
                                         .foregroundColor(palette.accent)
                                     Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(palette.secondaryText)
+                                    Image(systemName: "chevron.right").font(.system(size: 12)).foregroundColor(palette.secondaryText)
                                 }
                             }
                         }
@@ -314,82 +314,83 @@ struct SettingsView: View {
                     .editorialCard(padding: 16, cornerRadius: 20)
                     .padding(.horizontal, 16)
 
-                    // Notebooks & Data Management
+                    // Content & Backup
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("内容与备份")
+                        Text("内容与数据")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(palette.primaryText)
 
-                        NavigationLink {
-                            NotebookManagerView()
-                        } label: {
+                        NavigationLink { NotebookManagerView() } label: {
                             settingsRow(icon: "books.vertical.fill", title: "管理笔记本", trailing: "\(store.notebooks.count) 个", color: palette.accent)
-                        }
-                        .buttonStyle(.plain)
+                        }.buttonStyle(.plain)
+
+                        NavigationLink { TemplateManagerView() } label: {
+                            settingsRow(icon: "doc.richtext.fill", title: "管理写作模板", trailing: "\(store.allTemplates.count) 套", color: Color(hex: "#D49B35"))
+                        }.buttonStyle(.plain)
+
+                        NavigationLink { TrashView() } label: {
+                            settingsRow(icon: "trash.fill", title: "回收站", trailing: "\(store.trashedEntries.count) 篇", color: Color(hex: "#64748B"))
+                        }.buttonStyle(.plain)
 
                         Divider()
 
                         Button {
-                            if let url = store.exportJSONBackupFile() {
-                                exportFileURL = url
-                                showingShareSheet = true
-                            }
+                            if let url = store.exportJSONBackupFile() { exportFileURL = url; showingShareSheet = true }
                         } label: {
-                            settingsRow(icon: "externaldrive.badge.icloud", title: "导出 JSON 完整备份", trailing: "", color: Color(hex: "#2F7D6D"))
-                        }
-                        .buttonStyle(.plain)
+                            settingsRow(icon: "externaldrive.badge.icloud", title: "导出 JSON 完整备份（含模板）", trailing: "", color: Color(hex: "#2F7D6D"))
+                        }.buttonStyle(.plain)
 
-                        Button {
-                            showingImportPicker = true
-                        } label: {
+                        Button { showingImportPicker = true } label: {
                             settingsRow(icon: "arrow.down.doc.fill", title: "从 JSON 备份恢复", trailing: "", color: Color(hex: "#3B70A2"))
-                        }
-                        .buttonStyle(.plain)
+                        }.buttonStyle(.plain)
 
                         Button {
-                            if let url = store.exportMarkdownBundleFile() {
-                                exportFileURL = url
-                                showingShareSheet = true
-                            }
+                            if let url = store.exportMarkdownBundleFile() { exportFileURL = url; showingShareSheet = true }
                         } label: {
                             settingsRow(icon: "doc.plaintext.fill", title: "导出全部为 Markdown", trailing: "", color: Color(hex: "#6D5B97"))
-                        }
-                        .buttonStyle(.plain)
+                        }.buttonStyle(.plain)
+
+                        Button {
+                            if let url = store.exportPlainTextBundleFile() { exportFileURL = url; showingShareSheet = true }
+                        } label: {
+                            settingsRow(icon: "text.alignleft", title: "导出全部为纯文本 (.txt)", trailing: "", color: Color(hex: "#0EA5E9"))
+                        }.buttonStyle(.plain)
 
                         Divider()
 
-                        Button {
-                            store.reloadSampleData()
-                        } label: {
-                            settingsRow(icon: "sparkles", title: "导入示例日记", trailing: "", color: Color(hex: "#D49B35"))
-                        }
-                        .buttonStyle(.plain)
+                        Button { showingOnboarding = true } label: {
+                            settingsRow(icon: "hand.wave.fill", title: "重温欢迎引导", trailing: "", color: palette.accentSecondary)
+                        }.buttonStyle(.plain)
 
-                        Button {
-                            showingClearConfirm = true
-                        } label: {
-                            settingsRow(icon: "trash.fill", title: "清空全部日记", trailing: "", color: .red)
-                        }
-                        .buttonStyle(.plain)
+                        Button { store.reloadSampleData() } label: {
+                            settingsRow(icon: "sparkles", title: "导入示例日记", trailing: "", color: Color(hex: "#D49B35"))
+                        }.buttonStyle(.plain)
+
+                        Button { showingClearConfirm = true } label: {
+                            settingsRow(icon: "trash.slash.fill", title: "清空全部日记", trailing: "", color: .red)
+                        }.buttonStyle(.plain)
                     }
                     .editorialCard(padding: 16, cornerRadius: 20)
                     .padding(.horizontal, 16)
 
-                    // App footer
-                    VStack(spacing: 4) {
-                        Text("拾光日记 · ShiGuang Diary")
-                            .font(.system(size: 13, weight: .semibold, design: .serif))
-                            .foregroundColor(palette.primaryText)
-                        Text("版本 1.0.0 · 数据仅保存在本机，安全私密")
-                            .font(.system(size: 11))
-                            .foregroundColor(palette.secondaryText)
+                    // App Footer
+                    Button { showingChangelog = true } label: {
+                        VStack(spacing: 4) {
+                            Text("拾光日记 · ShiGuang Diary")
+                                .font(.system(size: 13, weight: .semibold, design: .serif))
+                                .foregroundColor(palette.primaryText)
+                            Text("版本 2.0.0 · 点击查看本次更新内容")
+                                .font(.system(size: 11))
+                                .foregroundColor(palette.accent)
+                        }
                     }
+                    .buttonStyle(.plain)
                     .padding(.top, 6)
 
                     Color.clear.frame(height: 92)
                 }
             }
-            .background(palette.background.ignoresSafeArea())
+            .background(AmbientBackgroundView())
             .navigationBarHidden(true)
             .onAppear {
                 reminderTime = Calendar.current.date(
@@ -400,18 +401,21 @@ struct SettingsView: View {
                 ) ?? Date()
             }
             .sheet(isPresented: $showingShareSheet) {
-                if let url = exportFileURL {
-                    ShareSheet(activityItems: [url])
-                }
+                if let url = exportFileURL { ShareSheet(activityItems: [url]) }
             }
             .sheet(isPresented: $showingImportPicker) {
-                JSONDocumentPicker { url in
-                    _ = store.importJSONBackup(from: url)
-                }
+                JSONDocumentPicker { url in _ = store.importJSONBackup(from: url) }
+            }
+            .fullScreenCover(isPresented: $showingOnboarding) {
+                OnboardingView { showingOnboarding = false }
+            }
+            .alert("拾光日记 v2.0.0 更新亮点", isPresented: $showingChangelog) {
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text("• 新增「时光胶囊」封存写给未来的信\n• 新增「影像记忆墙」与语音碎片合集\n• 新增「拾光回顾」月度/年度故事海报\n• 新增实时中文语音转文字听写\n• 新增专注写作模式与自动草稿恢复\n• 新增 30 天回收站与自定义模板管理\n• 新增「落日绯樱」主题、画报双列布局与拍立得海报")
             }
             .alert("设置 4 位数字密码", isPresented: $showingPINSetup) {
-                SecureField("请输入 4 位数字", text: $pinInput)
-                    .keyboardType(.numberPad)
+                SecureField("请输入 4 位数字", text: $pinInput).keyboardType(.numberPad)
                 Button("保存") {
                     let digits = pinInput.filter { $0.isNumber }
                     if digits.count == 4 {
@@ -424,13 +428,9 @@ struct SettingsView: View {
                     }
                 }
                 Button("取消", role: .cancel) {}
-            } message: {
-                Text("用于在无法使用生物识别时解锁日记。")
             }
             .alert("确认清空全部日记？", isPresented: $showingClearConfirm) {
-                Button("确认清空", role: .destructive) {
-                    store.clearAllEntries()
-                }
+                Button("确认清空", role: .destructive) { store.clearAllEntries() }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("此操作会删除所有日记、照片与语音备忘录，建议先导出备份。")

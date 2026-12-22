@@ -10,8 +10,11 @@ struct EntryEditorView: View {
     let initialDate: Date?
     let initialTemplate: WritingTemplate?
     let initialPrompt: DailyPrompt?
+    var startAsTimeCapsule: Bool = false
+    var resumeDraft: Bool = false
 
     @StateObject private var audioManager = AudioRecorderManager()
+    @StateObject private var speechManager = SpeechDictationManager()
     @StateObject private var locationManager = LocationManager()
 
     @State private var entryId = UUID()
@@ -32,6 +35,13 @@ struct EntryEditorView: View {
     @State private var isPinned: Bool = false
     @State private var promptUsed: String?
 
+    // v2.0 states
+    @State private var isTimeCapsule: Bool = false
+    @State private var unlockDate: Date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+    @State private var isFocusMode: Bool = false
+    @State private var dictationBaseContent: String = ""
+    @State private var draftSaveStatus: String = ""
+
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var showingCamera = false
     @State private var showingTemplates = false
@@ -42,9 +52,7 @@ struct EntryEditorView: View {
     @State private var hasLoaded = false
 
     private var draftWordCount: Int {
-        var temp = DiaryEntry(title: title, content: content)
-        temp.content = content
-        return temp.wordCount
+        DiaryEntry(title: title, content: content).wordCount
     }
 
     private var hasUnsavedContent: Bool {
@@ -62,11 +70,15 @@ struct EntryEditorView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        // Top quick status strip
-                        metadataHeaderStrip
+                        if !isFocusMode {
+                            metadataHeaderStrip
+                        }
 
-                        // Optional prompt banner
-                        if let prompt = promptUsed {
+                        if isTimeCapsule && !isFocusMode {
+                            timeCapsuleConfigBanner
+                        }
+
+                        if let prompt = promptUsed, !isFocusMode {
                             HStack(alignment: .top, spacing: 8) {
                                 Image(systemName: "sparkles")
                                     .font(.system(size: 13, weight: .semibold))
@@ -77,9 +89,7 @@ struct EntryEditorView: View {
                                     .foregroundColor(palette.secondaryText)
                                     .lineSpacing(4)
                                 Spacer()
-                                Button {
-                                    promptUsed = nil
-                                } label: {
+                                Button { promptUsed = nil } label: {
                                     Image(systemName: "xmark")
                                         .font(.system(size: 11))
                                         .foregroundColor(palette.secondaryText)
@@ -90,19 +100,46 @@ struct EntryEditorView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
+                        // Live speech dictation banner
+                        if speechManager.isListening {
+                            HStack(spacing: 10) {
+                                Circle().fill(Color.red).frame(width: 9, height: 9)
+                                Text("正在聆听中文语音，说话即可实时转写…")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(palette.primaryText)
+                                Spacer()
+                                Button("停止") {
+                                    speechManager.stopDictation()
+                                }
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.red)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background(Color.red.opacity(0.09))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        if let speechErr = speechManager.errorMessage {
+                            Text(speechErr)
+                                .font(.system(size: 12))
+                                .foregroundColor(.red)
+                        }
+
                         // Title field
-                        TextField("给这一天起个温柔的标题…", text: $title, axis: .vertical)
-                            .font(.system(size: 24, weight: .bold, design: store.settings.fontStyle.design))
+                        TextField(isTimeCapsule ? "给未来的信起个标题…" : "给这一天起个温柔的标题…", text: $title, axis: .vertical)
+                            .font(.system(size: isFocusMode ? 26 : 24, weight: .bold, design: store.settings.fontStyle.design))
                             .foregroundColor(palette.primaryText)
                             .lineLimit(1...3)
 
-                        // Mood selector strip
-                        moodSelectorRow
+                        if !isFocusMode {
+                            moodSelectorRow
+                        }
 
                         // Body editor
                         ZStack(alignment: .topLeading) {
                             if content.isEmpty {
-                                Text("此刻发生了什么？写下你的想法、画面与情绪…")
+                                Text(isTimeCapsule ? "写下你想对未来的自己说的话…" : "此刻发生了什么？写下你的想法、画面与情绪…")
                                     .font(.system(size: store.settings.fontSize, design: store.settings.fontStyle.design))
                                     .foregroundColor(palette.secondaryText.opacity(0.55))
                                     .padding(.top, 8)
@@ -112,79 +149,90 @@ struct EntryEditorView: View {
                             TextEditor(text: $content)
                                 .font(.system(size: store.settings.fontSize, design: store.settings.fontStyle.design))
                                 .foregroundColor(palette.primaryText)
-                                .lineSpacing(6)
+                                .lineSpacing(7)
                                 .scrollContentBackground(.hidden)
-                                .frame(minHeight: 210)
+                                .frame(minHeight: isFocusMode ? 420 : 210)
                         }
 
-                        // Photos section
-                        if !photoFilenames.isEmpty {
-                            photoPreviewGrid
-                        }
+                        if !isFocusMode {
+                            if !photoFilenames.isEmpty {
+                                photoPreviewGrid
+                            }
 
-                        // Audio memos section
-                        VStack(spacing: 8) {
-                            ForEach(audioAttachments) { attachment in
-                                AudioAttachmentRow(
+                            VStack(spacing: 8) {
+                                ForEach(audioAttachments) { attachment in
+                                    AudioAttachmentRow(
+                                        manager: audioManager,
+                                        attachment: attachment,
+                                        fileURL: store.audioURL(for: attachment.filename),
+                                        onDelete: {
+                                            audioManager.stopPlayback()
+                                            store.deleteAudioFile(attachment.filename)
+                                            audioAttachments.removeAll { $0.id == attachment.id }
+                                        }
+                                    )
+                                }
+                                AudioRecorderPanel(
                                     manager: audioManager,
-                                    attachment: attachment,
-                                    fileURL: store.audioURL(for: attachment.filename),
-                                    onDelete: {
-                                        audioManager.stopPlayback()
-                                        store.deleteAudioFile(attachment.filename)
-                                        audioAttachments.removeAll { $0.id == attachment.id }
-                                    }
-                                )
+                                    audioDirectory: store.audioDirURL
+                                ) { newAttachment in
+                                    audioAttachments.append(newAttachment)
+                                }
                             }
-                            AudioRecorderPanel(
-                                manager: audioManager,
-                                audioDirectory: store.audioDirURL
-                            ) { newAttachment in
-                                audioAttachments.append(newAttachment)
-                            }
+
+                            tagsEditorSection
+                            extraDetailsCard
                         }
-
-                        // Tags section
-                        tagsEditorSection
-
-                        // Location & Notebook quick card
-                        extraDetailsCard
                     }
                     .padding(16)
                     .padding(.bottom, 30)
                 }
 
-                // Bottom formatting toolbar
                 formattingToolbar
             }
-            .background(palette.background.ignoresSafeArea())
-            .navigationTitle(existingEntry == nil ? "写日记" : "编辑日记")
+            .background(AmbientBackgroundView())
+            .navigationTitle(isTimeCapsule ? "封存时光胶囊" : (existingEntry == nil ? "写日记" : "编辑日记"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") {
-                        if hasUnsavedContent {
+                        if hasUnsavedContent && existingEntry != nil {
                             showingDiscardAlert = true
                         } else {
-                            audioManager.stopPlayback()
+                            persistDraftIfNeeded()
+                            cleanupMedia()
                             dismiss()
                         }
                     }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        withAnimation(.spring(response: 0.3)) {
+                            isFocusMode.toggle()
+                        }
+                        Haptics.light(enabled: store.hapticsEnabled)
+                    } label: {
+                        Image(systemName: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(palette.secondaryText)
+                    }
+
                     Button {
                         saveEntry()
                     } label: {
-                        Text("保存")
+                        Text(isTimeCapsule ? "封存" : "保存")
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(palette.accent)
                     }
                 }
             }
             .onAppear(perform: populateInitialState)
+            .onDisappear { cleanupMedia() }
             .onChange(of: selectedPhotoItems) { _, items in
                 Task { await loadPickedPhotos(items) }
             }
+            .onChange(of: title) { _, _ in persistDraftIfNeeded() }
+            .onChange(of: content) { _, _ in persistDraftIfNeeded() }
             .sheet(isPresented: $showingCamera) {
                 CameraPicker { image in
                     if let saved = store.savePhoto(image) {
@@ -215,111 +263,149 @@ struct EntryEditorView: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-            .alert("放弃未保存的内容？", isPresented: $showingDiscardAlert) {
+            .alert("放弃本次修改？", isPresented: $showingDiscardAlert) {
                 Button("放弃并离开", role: .destructive) {
-                    audioManager.stopPlayback()
+                    cleanupMedia()
                     dismiss()
                 }
-                Button("继续写作", role: .cancel) {}
+                Button("继续编辑", role: .cancel) {}
             }
         }
+    }
+
+    private var timeCapsuleConfigBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("启封日期", systemImage: "seal.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Color(hex: "#C85A53"))
+                Spacer()
+                Button("取消封存") {
+                    withAnimation { isTimeCapsule = false }
+                }
+                .font(.system(size: 12))
+                .foregroundColor(palette.secondaryText)
+            }
+
+            HStack(spacing: 8) {
+                capsulePresetButton("1个月", days: 30)
+                capsulePresetButton("3个月", days: 90)
+                capsulePresetButton("半年", days: 180)
+                capsulePresetButton("1年", days: 365)
+            }
+
+            DatePicker(
+                "自定义日期",
+                selection: $unlockDate,
+                in: (Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date())...,
+                displayedComponents: .date
+            )
+            .font(.system(size: 13))
+            .environment(\.locale, DiaryDateFormatter.chineseLocale)
+        }
+        .padding(14)
+        .background(Color(hex: "#C85A53").opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color(hex: "#C85A53").opacity(0.24), lineWidth: 0.9))
+    }
+
+    private func capsulePresetButton(_ label: String, days: Int) -> some View {
+        Button {
+            if let target = Calendar.current.date(byAdding: .day, value: days, to: Date()) {
+                unlockDate = target
+            }
+            Haptics.light(enabled: store.hapticsEnabled)
+        } label: {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color(hex: "#C85A53"))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+                .background(palette.surface)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var metadataHeaderStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button {
-                    showingMetaDrawer = true
-                } label: {
+                Button { showingMetaDrawer = true } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "calendar")
-                            .font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "calendar").font(.system(size: 11, weight: .semibold))
                         Text("\(DiaryDateFormatter.shortMonthDay(date)) \(DiaryDateFormatter.timeOnly(date))")
                             .font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundColor(palette.primaryText)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(palette.surface)
-                    .clipShape(Capsule())
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(palette.surface).clipShape(Capsule())
                     .overlay(Capsule().stroke(palette.border.opacity(0.8), lineWidth: 0.8))
                 }
 
                 let nb = store.notebook(for: notebookId)
-                Button {
-                    showingMetaDrawer = true
-                } label: {
+                Button { showingMetaDrawer = true } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: nb.icon)
-                            .font(.system(size: 11, weight: .semibold))
-                        Text(nb.name)
-                            .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: nb.icon).font(.system(size: 11, weight: .semibold))
+                        Text(nb.name).font(.system(size: 12, weight: .semibold))
                     }
                     .foregroundColor(nb.color)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(nb.color.opacity(0.12))
-                    .clipShape(Capsule())
+                    .padding(.horizontal, 11).padding(.vertical, 6)
+                    .background(nb.color.opacity(0.12)).clipShape(Capsule())
                 }
 
                 if let w = weather {
-                    Button {
-                        showingMetaDrawer = true
-                    } label: {
+                    Button { showingMetaDrawer = true } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: w.symbolName)
-                                .font(.system(size: 12))
-                                .foregroundColor(w.tintColor)
-                            Text(w.label)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(palette.primaryText)
+                            Image(systemName: w.symbolName).font(.system(size: 12)).foregroundColor(w.tintColor)
+                            Text(w.label).font(.system(size: 12, weight: .medium)).foregroundColor(palette.primaryText)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.surface)
-                        .clipShape(Capsule())
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(palette.surface).clipShape(Capsule())
                         .overlay(Capsule().stroke(palette.border.opacity(0.8), lineWidth: 0.8))
                     }
                 }
 
-                HStack(spacing: 4) {
-                    Text("\(draftWordCount) 字")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(palette.secondaryText)
+                Button {
+                    withAnimation(.spring(response: 0.3)) { isTimeCapsule.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "seal.fill").font(.system(size: 11))
+                        Text(isTimeCapsule ? "已设胶囊" : "时光胶囊")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundColor(isTimeCapsule ? .white : Color(hex: "#C85A53"))
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(isTimeCapsule ? Color(hex: "#C85A53") : Color(hex: "#C85A53").opacity(0.11))
+                    .clipShape(Capsule())
                 }
-                .padding(.horizontal, 8)
+
+                Text("\(draftWordCount) 字\(draftSaveStatus.isEmpty ? "" : " · \(draftSaveStatus)")")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(palette.secondaryText)
+                    .padding(.horizontal, 6)
             }
         }
     }
 
     private var moodSelectorRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(DiaryMood.allCases) { item in
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
-                                mood = item
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(item.emoji)
-                                    .font(.system(size: 14))
-                                Text(item.label)
-                                    .font(.system(size: 12, weight: .semibold))
-                            }
-                            .foregroundColor(mood == item ? .white : palette.primaryText)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(mood == item ? item.color : palette.surface)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(mood == item ? Color.clear : palette.border.opacity(0.75), lineWidth: 0.8)
-                            )
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(DiaryMood.allCases) { item in
+                    Button {
+                        Haptics.light(enabled: store.hapticsEnabled)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { mood = item }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(item.emoji).font(.system(size: 14))
+                            Text(item.label).font(.system(size: 12, weight: .semibold))
                         }
-                        .buttonStyle(.plain)
+                        .foregroundColor(mood == item ? .white : palette.primaryText)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(mood == item ? item.color : palette.surface)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(mood == item ? Color.clear : palette.border.opacity(0.75), lineWidth: 0.8))
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -332,11 +418,9 @@ struct EntryEditorView: View {
                     if let img = store.loadPhoto(filename: filename) {
                         ZStack(alignment: .topTrailing) {
                             Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
+                                .resizable().scaledToFill()
                                 .frame(width: 112, height: 112)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
                             Button {
                                 store.deletePhotoFile(filename)
                                 photoFilenames.removeAll { $0 == filename }
@@ -357,32 +441,25 @@ struct EntryEditorView: View {
     private var tagsEditorSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Image(systemName: "tag.fill")
-                    .font(.system(size: 12))
-                    .foregroundColor(palette.accent)
-                Text("标签")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(palette.primaryText)
+                Image(systemName: "tag.fill").font(.system(size: 12)).foregroundColor(palette.accent)
+                Text("标签").font(.system(size: 13, weight: .semibold)).foregroundColor(palette.primaryText)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(tags, id: \.self) { tag in
-                        HStack(spacing: 4) {
-                            Text("#\(tag)")
-                                .font(.system(size: 12, weight: .medium))
-                            Button {
-                                tags.removeAll { $0 == tag }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
+            if !tags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(tags, id: \.self) { tag in
+                            HStack(spacing: 4) {
+                                Text("#\(tag)").font(.system(size: 12, weight: .medium))
+                                Button { tags.removeAll { $0 == tag } } label: {
+                                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                }
                             }
+                            .foregroundColor(palette.accent)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(palette.accent.opacity(0.12))
+                            .clipShape(Capsule())
                         }
-                        .foregroundColor(palette.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(palette.accent.opacity(0.12))
-                        .clipShape(Capsule())
                     }
                 }
             }
@@ -392,31 +469,24 @@ struct EntryEditorView: View {
                     .font(.system(size: 13))
                     .onSubmit(addTag)
                 Button(action: addTag) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(palette.accent)
+                    Image(systemName: "plus.circle.fill").font(.system(size: 20)).foregroundColor(palette.accent)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(palette.surface)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(palette.border.opacity(0.7), lineWidth: 0.8))
 
-            // Quick suggestions from existing tags
             let suggestions = store.allTags.filter { !tags.contains($0) }.prefix(6)
             if !suggestions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(Array(suggestions), id: \.self) { sug in
-                            Button {
-                                tags.append(sug)
-                            } label: {
+                            Button { tags.append(sug) } label: {
                                 Text("+ \(sug)")
                                     .font(.system(size: 11))
                                     .foregroundColor(palette.secondaryText)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
                                     .background(palette.surfaceElevated)
                                     .clipShape(Capsule())
                             }
@@ -430,54 +500,36 @@ struct EntryEditorView: View {
     private var extraDetailsCard: some View {
         VStack(spacing: 10) {
             HStack {
-                Image(systemName: "location.fill")
-                    .font(.system(size: 13))
-                    .foregroundColor(palette.accent)
+                Image(systemName: "location.fill").font(.system(size: 13)).foregroundColor(palette.accent)
                 Text(location?.name ?? "未添加地点")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(location == nil ? palette.secondaryText : palette.primaryText)
                 Spacer()
                 if location != nil {
-                    Button {
-                        location = nil
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundColor(palette.secondaryText)
+                    Button { location = nil } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(palette.secondaryText)
                     }
                 }
                 Button {
                     locationManager.requestCurrentLocation { loc in
-                        if let loc = loc {
-                            location = loc
-                        } else if let err = locationManager.errorMessage {
-                            store.showToast(err)
-                        }
+                        if let loc = loc { location = loc }
+                        else if let err = locationManager.errorMessage { store.showToast(err) }
                     }
                 } label: {
-                    if locationManager.isLocating {
-                        ProgressView().scaleEffect(0.8)
-                    } else {
-                        Text("定位")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(palette.accent)
-                    }
+                    if locationManager.isLocating { ProgressView().scaleEffect(0.8) }
+                    else { Text("定位").font(.system(size: 12, weight: .semibold)).foregroundColor(palette.accent) }
                 }
                 Button {
                     manualLocationInput = location?.name ?? ""
                     showingLocationAlert = true
                 } label: {
-                    Text("手动")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(palette.secondaryText)
+                    Text("手动").font(.system(size: 12, weight: .semibold)).foregroundColor(palette.secondaryText)
                 }
             }
             Divider()
             HStack {
-                Text("情绪强度")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(palette.primaryText)
-                Slider(value: $moodIntensity, in: 1...5, step: 1)
-                    .tint(mood.color)
+                Text("情绪强度").font(.system(size: 13, weight: .medium)).foregroundColor(palette.primaryText)
+                Slider(value: $moodIntensity, in: 1...5, step: 1).tint(mood.color)
                 Text("\(Int(moodIntensity))/5")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundColor(mood.color)
@@ -490,12 +542,16 @@ struct EntryEditorView: View {
     private var formattingToolbar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                Button(action: toggleSpeechDictation) {
+                    toolbarIcon(
+                        speechManager.isListening ? "waveform.circle.fill" : "mic.badge.plus",
+                        tint: speechManager.isListening ? .red : palette.accent
+                    )
+                }
                 PhotosPicker(selection: $selectedPhotoItems, maxSelectionCount: 9, matching: .images) {
                     toolbarIcon("photo.on.rectangle.angled")
                 }
-                Button { showingCamera = true } label: {
-                    toolbarIcon("camera")
-                }
+                Button { showingCamera = true } label: { toolbarIcon("camera") }
                 Divider().frame(height: 20).padding(.horizontal, 2)
                 Button { insertSnippet("## ") } label: { toolbarText("H2") }
                 Button { insertSnippet("**重点**") } label: { toolbarIcon("bold") }
@@ -512,18 +568,18 @@ struct EntryEditorView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(palette.surface)
+        .background(.ultraThinMaterial)
         .overlay(alignment: .top) {
             Rectangle().fill(palette.border.opacity(0.7)).frame(height: 0.7)
         }
     }
 
-    private func toolbarIcon(_ name: String) -> some View {
+    private func toolbarIcon(_ name: String, tint: Color? = nil) -> some View {
         Image(systemName: name)
             .font(.system(size: 16, weight: .medium))
-            .foregroundColor(palette.primaryText)
+            .foregroundColor(tint ?? palette.primaryText)
             .frame(width: 36, height: 34)
-            .background(palette.surfaceElevated.opacity(0.7))
+            .background(palette.surfaceElevated.opacity(0.75))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
@@ -532,7 +588,7 @@ struct EntryEditorView: View {
             .font(.system(size: 13, weight: .bold))
             .foregroundColor(palette.primaryText)
             .frame(width: 36, height: 34)
-            .background(palette.surfaceElevated.opacity(0.7))
+            .background(palette.surfaceElevated.opacity(0.75))
             .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
@@ -545,18 +601,13 @@ struct EntryEditorView: View {
                 }
                 Section("所属笔记本") {
                     ForEach(store.notebooks) { nb in
-                        Button {
-                            notebookId = nb.id
-                        } label: {
+                        Button { notebookId = nb.id } label: {
                             HStack {
-                                Image(systemName: nb.icon)
-                                    .foregroundColor(nb.color)
-                                Text(nb.name)
-                                    .foregroundColor(palette.primaryText)
+                                Image(systemName: nb.icon).foregroundColor(nb.color)
+                                Text(nb.name).foregroundColor(palette.primaryText)
                                 Spacer()
                                 if notebookId == nb.id {
-                                    Image(systemName: "checkmark")
-                                        .foregroundColor(palette.accent)
+                                    Image(systemName: "checkmark").foregroundColor(palette.accent)
                                 }
                             }
                         }
@@ -565,19 +616,12 @@ struct EntryEditorView: View {
                 Section("天气") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 10) {
                         ForEach(DiaryWeather.allCases) { item in
-                            Button {
-                                weather = item
-                            } label: {
+                            Button { weather = item } label: {
                                 VStack(spacing: 5) {
-                                    Image(systemName: item.symbolName)
-                                        .font(.system(size: 20))
-                                        .foregroundColor(item.tintColor)
-                                    Text(item.label)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(palette.primaryText)
+                                    Image(systemName: item.symbolName).font(.system(size: 20)).foregroundColor(item.tintColor)
+                                    Text(item.label).font(.system(size: 11, weight: .medium)).foregroundColor(palette.primaryText)
                                 }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
+                                .frame(maxWidth: .infinity).padding(.vertical, 8)
                                 .background(weather == item ? palette.accent.opacity(0.14) : palette.surfaceElevated.opacity(0.6))
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
@@ -604,6 +648,20 @@ struct EntryEditorView: View {
 
     // MARK: - Actions
 
+    private func toggleSpeechDictation() {
+        Haptics.light(enabled: store.hapticsEnabled)
+        if speechManager.isListening {
+            speechManager.stopDictation()
+        } else {
+            audioManager.stopPlayback()
+            dictationBaseContent = content
+            let spacer = (!dictationBaseContent.isEmpty && !dictationBaseContent.hasSuffix("\n") && !dictationBaseContent.hasSuffix(" ")) ? " " : ""
+            speechManager.startDictation { transcript in
+                content = dictationBaseContent + spacer + transcript
+            }
+        }
+    }
+
     private func populateInitialState() {
         guard !hasLoaded else { return }
         hasLoaded = true
@@ -624,34 +682,69 @@ struct EntryEditorView: View {
             isFavorite = entry.isFavorite
             isPinned = entry.isPinned
             promptUsed = entry.promptUsed
+            if let unlock = entry.unlockDate {
+                isTimeCapsule = true
+                unlockDate = unlock
+            }
+        } else if resumeDraft, let draft = store.savedDraft {
+            title = draft.title
+            content = draft.content
+            date = draft.date
+            mood = draft.mood
+            moodIntensity = Double(draft.moodIntensity)
+            weather = draft.weather
+            notebookId = draft.notebookId
+            tags = draft.tags
+            location = draft.location
+            promptUsed = draft.promptUsed
+            if let unlock = draft.unlockDate {
+                isTimeCapsule = true
+                unlockDate = unlock
+            }
+            draftSaveStatus = "已恢复草稿"
         } else {
             notebookId = store.notebooks.first?.id ?? Notebook.defaultLifeId
-            if let initialDate = initialDate {
-                date = initialDate
+            if let initialDate = initialDate { date = initialDate }
+            if let template = initialTemplate { applyTemplate(template) }
+            if let prompt = initialPrompt { promptUsed = prompt.question }
+            if startAsTimeCapsule {
+                isTimeCapsule = true
+                if title.isEmpty { title = "写给未来的自己" }
             }
-            if let template = initialTemplate {
-                applyTemplate(template)
-            }
-            if let prompt = initialPrompt {
-                promptUsed = prompt.question
-            }
+        }
+    }
+
+    private func persistDraftIfNeeded() {
+        guard existingEntry == nil, hasLoaded else { return }
+        let draft = DiaryDraft(
+            title: title,
+            content: content,
+            date: date,
+            mood: mood,
+            moodIntensity: Int(moodIntensity),
+            weather: weather,
+            notebookId: notebookId,
+            tags: tags,
+            location: location,
+            promptUsed: promptUsed,
+            unlockDate: isTimeCapsule ? unlockDate : nil,
+            updatedAt: Date()
+        )
+        if draft.hasMeaningfulContent {
+            store.saveDraft(draft)
+            draftSaveStatus = "草稿已保存"
         }
     }
 
     private func applyTemplate(_ template: WritingTemplate) {
         if title.isEmpty { title = template.defaultTitle }
-        if content.isEmpty {
-            content = template.body
-        } else {
-            content += "\n\n" + template.body
-        }
+        content = content.isEmpty ? template.body : content + "\n\n" + template.body
         mood = template.suggestedMood
-        for t in template.suggestedTags where !tags.contains(t) {
-            tags.append(t)
-        }
+        for t in template.suggestedTags where !tags.contains(t) { tags.append(t) }
     }
 
     private func insertSnippet(_ snippet: String) {
+        Haptics.light(enabled: store.hapticsEnabled)
         if !content.isEmpty && !content.hasSuffix("\n") && (snippet.hasPrefix("#") || snippet.hasPrefix(">") || snippet.hasPrefix("-")) {
             content += "\n" + snippet
         } else {
@@ -660,13 +753,8 @@ struct EntryEditorView: View {
     }
 
     private func addTag() {
-        let cleaned = newTagText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-        guard !cleaned.isEmpty, !tags.contains(cleaned) else {
-            newTagText = ""
-            return
-        }
+        let cleaned = newTagText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "#", with: "")
+        guard !cleaned.isEmpty, !tags.contains(cleaned) else { newTagText = ""; return }
         tags.append(cleaned)
         newTagText = ""
     }
@@ -682,8 +770,13 @@ struct EntryEditorView: View {
         selectedPhotoItems.removeAll()
     }
 
-    private func saveEntry() {
+    private func cleanupMedia() {
+        speechManager.stopDictation()
         audioManager.stopPlayback()
+    }
+
+    private func saveEntry() {
+        cleanupMedia()
         if audioManager.isRecording, let savedAudio = audioManager.stopRecording() {
             audioAttachments.append(savedAudio)
         }
@@ -711,13 +804,17 @@ struct EntryEditorView: View {
             location: location,
             isFavorite: isFavorite,
             isPinned: isPinned,
-            promptUsed: promptUsed
+            promptUsed: promptUsed,
+            deletedAt: nil,
+            unlockDate: isTimeCapsule ? unlockDate : nil
         )
 
         if existingEntry != nil {
             store.updateEntry(entry)
+            Haptics.success(enabled: store.hapticsEnabled)
             store.showToast("已更新日记")
         } else {
+            store.clearDraft()
             store.addEntry(entry)
         }
         dismiss()

@@ -7,34 +7,122 @@ struct EntryDetailView: View {
     let entryId: UUID
 
     @StateObject private var audioManager = AudioRecorderManager()
+    @State private var currentEntryId: UUID?
     @State private var showingEditor = false
     @State private var showingShareCard = false
     @State private var showingDeleteConfirm = false
+    @State private var showingUnsealConfirm = false
     @State private var shareFileURL: URL?
     @State private var showingFileShare = false
     @State private var lightboxIndex: Int?
     @State private var showingLightbox = false
 
+    private var activeId: UUID { currentEntryId ?? entryId }
+
     private var entry: DiaryEntry? {
-        store.entry(withId: entryId)
+        store.entry(withId: activeId)
     }
 
     var body: some View {
         Group {
             if let entry = entry {
-                detailContent(for: entry)
+                if entry.isSealed {
+                    sealedEnvelopeView(for: entry)
+                } else {
+                    detailContent(for: entry)
+                }
             } else {
                 ContentUnavailableView("日记不存在", systemImage: "doc.questionmark")
             }
         }
-        .background(palette.background.ignoresSafeArea())
+        .background(AmbientBackgroundView())
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { audioManager.stopPlayback() }
+    }
+
+    private func sealedEnvelopeView(for entry: DiaryEntry) -> some View {
+        VStack(spacing: 24) {
+            Spacer()
+            ZStack {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(hex: "#C85A53"), Color(hex: "#8F3238")],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 148, height: 148)
+                    .shadow(color: Color(hex: "#C85A53").opacity(0.36), radius: 22, x: 0, y: 12)
+                VStack(spacing: 6) {
+                    Image(systemName: "seal.fill")
+                        .font(.system(size: 46))
+                        .foregroundColor(Color(hex: "#FDE6C4"))
+                    Text("倒计时 \(entry.daysUntilUnlock) 天")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                }
+            }
+
+            VStack(spacing: 10) {
+                Text(entry.displayTitle)
+                    .font(.system(size: 24, weight: .bold, design: .serif))
+                    .foregroundColor(palette.primaryText)
+                    .multilineTextAlignment(.center)
+                if let unlock = entry.unlockDate {
+                    Text("将于 \(DiaryDateFormatter.fullDate(unlock)) 启封")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(Color(hex: "#C85A53"))
+                }
+                Text("写于 \(DiaryDateFormatter.shortFullDate(entry.date)) · 当时的心情是 \(entry.mood.emoji) \(entry.mood.label)")
+                    .font(.system(size: 13))
+                    .foregroundColor(palette.secondaryText)
+            }
+            .padding(.horizontal, 28)
+
+            Button {
+                showingUnsealConfirm = true
+            } label: {
+                Text("提前拆开信封")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color(hex: "#C85A53"))
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 10)
+                    .background(Color(hex: "#C85A53").opacity(0.12))
+                    .clipShape(Capsule())
+            }
+            Spacer()
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(role: .destructive) {
+                    showingDeleteConfirm = true
+                } label: {
+                    Image(systemName: "trash").foregroundColor(.red)
+                }
+            }
+        }
+        .alert("确认提前启封？", isPresented: $showingUnsealConfirm) {
+            Button("立即启封") {
+                store.unsealCapsule(id: entry.id)
+            }
+            Button("继续等待", role: .cancel) {}
+        } message: {
+            Text("拆开后这封信将立即变为普通日记展示。")
+        }
+        .alert("移入回收站？", isPresented: $showingDeleteConfirm) {
+            Button("移入回收站", role: .destructive) {
+                store.moveToTrash(entry)
+                dismiss()
+            }
+            Button("取消", role: .cancel) {}
+        }
     }
 
     private func detailContent(for entry: DiaryEntry) -> some View {
         let nb = store.notebook(for: entry.notebookId)
         let loadedPhotos = entry.photoFilenames.compactMap { store.loadPhoto(filename: $0) }
+        let neighbors = store.adjacentEntries(for: entry.id)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -67,6 +155,17 @@ struct EntryDetailView: View {
                             .clipShape(Capsule())
                         }
 
+                        if entry.isTimeCapsule {
+                            HStack(spacing: 3) {
+                                Image(systemName: "envelope.open.fill").font(.system(size: 10))
+                                Text("已启封").font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(Color(hex: "#C85A53"))
+                            .padding(.horizontal, 8).padding(.vertical, 5)
+                            .background(Color(hex: "#C85A53").opacity(0.12))
+                            .clipShape(Capsule())
+                        }
+
                         Spacer()
 
                         HStack(spacing: 3) {
@@ -83,11 +182,9 @@ struct EntryDetailView: View {
                         .foregroundColor(palette.primaryText)
                         .lineSpacing(4)
 
-                    HStack(spacing: 12) {
-                        Text("\(DiaryDateFormatter.fullDate(entry.date)) · \(DiaryDateFormatter.timeOnly(entry.date))")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(palette.secondaryText)
-                    }
+                    Text("\(DiaryDateFormatter.fullDate(entry.date)) · \(DiaryDateFormatter.timeOnly(entry.date))")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(palette.secondaryText)
 
                     HStack(spacing: 12) {
                         Label(nb.name, systemImage: nb.icon)
@@ -110,7 +207,6 @@ struct EntryDetailView: View {
                 }
                 .editorialCard(padding: 18, cornerRadius: 22)
 
-                // Prompt badge
                 if let prompt = entry.promptUsed {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "sparkles")
@@ -128,7 +224,6 @@ struct EntryDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
 
-                // Photos gallery
                 if !loadedPhotos.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
@@ -149,7 +244,6 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Audio attachments
                 if !entry.audioAttachments.isEmpty {
                     VStack(spacing: 8) {
                         ForEach(entry.audioAttachments) { audio in
@@ -162,7 +256,6 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Body content with interactive checklist toggle
                 MarkdownContentView(
                     text: entry.content,
                     fontDesign: store.settings.fontStyle.design,
@@ -172,7 +265,6 @@ struct EntryDetailView: View {
                 }
                 .editorialCard(padding: 20, cornerRadius: 22)
 
-                // Tags
                 if !entry.tags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -189,7 +281,6 @@ struct EntryDetailView: View {
                     }
                 }
 
-                // Quick action bar
                 HStack(spacing: 10) {
                     actionButton(icon: "sparkles.rectangle.stack", title: "生成卡片") {
                         showingShareCard = true
@@ -204,7 +295,55 @@ struct EntryDetailView: View {
                         showingEditor = true
                     }
                 }
-                .padding(.top, 4)
+
+                // v2.0 Prev / Next entry navigation bar
+                if neighbors.previous != nil || neighbors.next != nil {
+                    HStack(spacing: 10) {
+                        if let prev = neighbors.previous {
+                            Button {
+                                audioManager.stopPlayback()
+                                Haptics.light(enabled: store.hapticsEnabled)
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    currentEntryId = prev.id
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "chevron.left").font(.system(size: 12, weight: .bold))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("上一篇").font(.system(size: 10)).foregroundColor(palette.secondaryText)
+                                        Text(prev.displayTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .foregroundColor(palette.primaryText)
+                                .editorialCard(padding: 12, cornerRadius: 14)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if let next = neighbors.next {
+                            Button {
+                                audioManager.stopPlayback()
+                                Haptics.light(enabled: store.hapticsEnabled)
+                                withAnimation(.easeInOut(duration: 0.22)) {
+                                    currentEntryId = next.id
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Spacer()
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        Text("下一篇").font(.system(size: 10)).foregroundColor(palette.secondaryText)
+                                        Text(next.displayTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                                    }
+                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                                }
+                                .foregroundColor(palette.primaryText)
+                                .editorialCard(padding: 12, cornerRadius: 14)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
 
                 Color.clear.frame(height: 36)
             }
@@ -220,19 +359,13 @@ struct EntryDetailView: View {
                 }
 
                 Menu {
-                    Button {
-                        showingEditor = true
-                    } label: {
+                    Button { showingEditor = true } label: {
                         Label("编辑日记", systemImage: "pencil")
                     }
-                    Button {
-                        store.togglePin(id: entry.id)
-                    } label: {
+                    Button { store.togglePin(id: entry.id) } label: {
                         Label(entry.isPinned ? "取消置顶" : "置顶", systemImage: entry.isPinned ? "pin.slash" : "pin")
                     }
-                    Button {
-                        showingShareCard = true
-                    } label: {
+                    Button { showingShareCard = true } label: {
                         Label("生成分享海报", systemImage: "photo.artframe")
                     }
                     Button {
@@ -256,7 +389,7 @@ struct EntryDetailView: View {
                     Button(role: .destructive) {
                         showingDeleteConfirm = true
                     } label: {
-                        Label("删除日记", systemImage: "trash")
+                        Label("移入回收站", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -279,14 +412,14 @@ struct EntryDetailView: View {
                 PhotoLightboxView(images: loadedPhotos, selectedIndex: idx)
             }
         }
-        .alert("确认删除这篇日记？", isPresented: $showingDeleteConfirm) {
-            Button("删除", role: .destructive) {
-                store.deleteEntry(entry)
+        .alert("移入回收站？", isPresented: $showingDeleteConfirm) {
+            Button("移入回收站", role: .destructive) {
+                store.moveToTrash(entry)
                 dismiss()
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("删除后正文、关联照片与语音备忘录将无法恢复。")
+            Text("日记将在回收站保留 30 天，期间可随时恢复。")
         }
     }
 
@@ -322,5 +455,6 @@ struct EntryDetailView: View {
         var updated = entry
         updated.content = lines.joined(separator: "\n")
         store.updateEntry(updated)
+        Haptics.light(enabled: store.hapticsEnabled)
     }
 }

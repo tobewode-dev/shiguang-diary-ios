@@ -5,6 +5,7 @@ struct InsightsView: View {
     @EnvironmentObject private var store: DiaryStore
     @Environment(\.palette) private var palette
     @State private var chartRangeDays: Int = 14
+    @State private var showingWrapped = false
 
     private var dailyStats: [DailyWordStat] {
         store.recentDailyStats(days: chartRangeDays)
@@ -38,13 +39,48 @@ struct InsightsView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
 
+                    // v2.0 Wrapped Review Hero Banner
+                    Button {
+                        Haptics.medium(enabled: store.hapticsEnabled)
+                        showingWrapped = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.white.opacity(0.22))
+                                    .frame(width: 48, height: 48)
+                                Image(systemName: "sparkles.rectangle.stack.fill")
+                                    .font(.system(size: 21, weight: .semibold))
+                                    .foregroundColor(.white)
+                            }
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("查看我的拾光回顾")
+                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                    .foregroundColor(.white)
+                                Text("本月与年度故事报告 · 一键生成长图海报")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.white.opacity(0.88))
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.white)
+                        }
+                        .padding(16)
+                        .background(palette.heroGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .shadow(color: palette.accent.opacity(0.28), radius: 12, x: 0, y: 6)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+
                     // Weekly Goal Ring Hero Card
                     weeklyGoalCard
                         .padding(.horizontal, 16)
 
                     // Milestone KPI grid
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        statCard(title: "总日记数", value: "\(store.entries.count)", unit: "篇", icon: "text.book.closed.fill", color: palette.accent)
+                        statCard(title: "总日记数", value: "\(store.activeEntries.count)", unit: "篇", icon: "text.book.closed.fill", color: palette.accent)
                         statCard(title: "累计字数", value: formattedCount(store.totalWords), unit: "字", icon: "pencil.and.outline", color: Color(hex: "#2F7D6D"))
                         statCard(title: "最长连写", value: "\(store.longestStreak)", unit: "天", icon: "trophy.fill", color: Color(hex: "#F59E0B"))
                         statCard(title: "影像与语音", value: "\(store.totalPhotos + store.totalAudioCount)", unit: "份", icon: "photo.stack.fill", color: Color(hex: "#8B5CF6"))
@@ -80,8 +116,11 @@ struct InsightsView: View {
                     Color.clear.frame(height: 92)
                 }
             }
-            .background(palette.background.ignoresSafeArea())
+            .background(AmbientBackgroundView())
             .navigationBarHidden(true)
+            .sheet(isPresented: $showingWrapped) {
+                WrappedReviewSheet()
+            }
         }
     }
 

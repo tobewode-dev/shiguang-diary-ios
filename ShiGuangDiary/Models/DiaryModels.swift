@@ -186,7 +186,7 @@ struct Notebook: Codable, Identifiable, Equatable, Hashable {
 
     static let availableColors: [String] = [
         "#C86D49", "#D49B35", "#2F7D6D", "#3B70A2",
-        "#6D5B97", "#B85C7A", "#5B7553", "#4B5563"
+        "#6D5B97", "#C25975", "#5B7553", "#4B5563"
     ]
 }
 
@@ -209,9 +209,37 @@ struct DiaryEntry: Codable, Identifiable, Equatable {
     var isFavorite: Bool = false
     var isPinned: Bool = false
     var promptUsed: String?
+    // v2.0 additions (optional for seamless backward compatibility)
+    var deletedAt: Date? = nil
+    var unlockDate: Date? = nil
+
+    var isDeleted: Bool {
+        deletedAt != nil
+    }
+
+    var isTimeCapsule: Bool {
+        unlockDate != nil
+    }
+
+    var isSealed: Bool {
+        guard let unlockDate = unlockDate else { return false }
+        return unlockDate > Date()
+    }
+
+    var daysUntilUnlock: Int {
+        guard let unlockDate = unlockDate else { return 0 }
+        let comps = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: Calendar.current.startOfDay(for: unlockDate))
+        return max(0, comps.day ?? 0)
+    }
+
+    var daysUntilPermanentDelete: Int {
+        guard let deletedAt = deletedAt else { return 30 }
+        let expiry = Calendar.current.date(byAdding: .day, value: 30, to: deletedAt) ?? deletedAt
+        let comps = Calendar.current.dateComponents([.day], from: Date(), to: expiry)
+        return max(0, comps.day ?? 0)
+    }
 
     var wordCount: Int {
-        // Count CJK characters + whitespace-delimited non-CJK words
         var count = 0
         var inWord = false
         for scalar in content.unicodeScalars {
@@ -237,6 +265,9 @@ struct DiaryEntry: Codable, Identifiable, Equatable {
     }
 
     var previewText: String {
+        if isSealed, let unlockDate = unlockDate {
+            return "封存于时光胶囊中，将于 \(DiaryDateFormatter.shortFullDate(unlockDate)) 启封。"
+        }
         let stripped = content
             .replacingOccurrences(of: "- [x] ", with: "☑ ")
             .replacingOccurrences(of: "- [ ] ", with: "☐ ")
@@ -251,23 +282,47 @@ struct DiaryEntry: Codable, Identifiable, Equatable {
     var displayTitle: String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
+        if isSealed { return "写给未来的一封信" }
         let firstLine = previewText.components(separatedBy: .newlines).first ?? ""
         return firstLine.isEmpty ? "未命名日记" : String(firstLine.prefix(24))
     }
 }
 
+// MARK: - Auto-Saved Draft
+
+struct DiaryDraft: Codable, Equatable {
+    var title: String
+    var content: String
+    var date: Date
+    var mood: DiaryMood
+    var moodIntensity: Int
+    var weather: DiaryWeather?
+    var notebookId: UUID
+    var tags: [String]
+    var location: DiaryLocation?
+    var promptUsed: String?
+    var unlockDate: Date?
+    var updatedAt: Date = Date()
+
+    var hasMeaningfulContent: Bool {
+        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+        !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 // MARK: - Templates & Prompts
 
-struct WritingTemplate: Identifiable {
-    let id = UUID()
-    let name: String
-    let icon: String
-    let colorHex: String
-    let summary: String
-    let defaultTitle: String
-    let body: String
-    let suggestedMood: DiaryMood
-    let suggestedTags: [String]
+struct WritingTemplate: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var name: String
+    var icon: String
+    var colorHex: String
+    var summary: String
+    var defaultTitle: String
+    var body: String
+    var suggestedMood: DiaryMood
+    var suggestedTags: [String]
+    var isBuiltIn: Bool = false
 }
 
 struct DailyPrompt: Identifiable {
@@ -284,6 +339,7 @@ enum DiaryTheme: String, Codable, CaseIterable, Identifiable {
     case sereneForest
     case twilightIris
     case seaSalt
+    case sunsetSakura
     case obsidianInk
 
     var id: String { rawValue }
@@ -294,6 +350,7 @@ enum DiaryTheme: String, Codable, CaseIterable, Identifiable {
         case .sereneForest: return "静谧森林"
         case .twilightIris: return "暮光鸢尾"
         case .seaSalt: return "海盐微蓝"
+        case .sunsetSakura: return "落日绯樱"
         case .obsidianInk: return "极简墨黑"
         }
     }
@@ -304,6 +361,7 @@ enum DiaryTheme: String, Codable, CaseIterable, Identifiable {
         case .sereneForest: return "苔原松绿 · 宁静自然"
         case .twilightIris: return "晚霞紫藤 · 浪漫抒情"
         case .seaSalt: return "晴空海盐 · 清爽通透"
+        case .sunsetSakura: return "珊瑚绯樱 · 温柔微甜"
         case .obsidianInk: return "素净石墨 · 专注书写"
         }
     }
@@ -373,6 +431,20 @@ enum DiarySortOrder: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+enum FeedLayoutMode: String, Codable, CaseIterable, Identifiable {
+    case list
+    case grid
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .list: return "列表视图"
+        case .grid: return "画报双列"
+        }
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var theme: DiaryTheme = .warmPaper
     var appearance: AppearanceMode = .system
@@ -389,13 +461,18 @@ struct AppSettings: Codable, Equatable {
     var userDisplayName: String = "拾光旅人"
     var sortOrder: DiarySortOrder = .newestFirst
     var hasLoadedSamples: Bool = false
+    // v2.0 additions
+    var hasSeenOnboarding: Bool? = false
+    var feedLayout: FeedLayoutMode? = .list
+    var enableHaptics: Bool? = true
 }
 
 // MARK: - Backup Archive Format
 
 struct DiaryBackupArchive: Codable {
-    var version: Int = 1
+    var version: Int = 2
     var exportedAt: Date = Date()
     var notebooks: [Notebook]
     var entries: [DiaryEntry]
+    var customTemplates: [WritingTemplate]? = nil
 }

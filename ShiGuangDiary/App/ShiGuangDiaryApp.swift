@@ -8,6 +8,7 @@ struct ShiGuangDiaryApp: App {
 
     @State private var showPrivacyBlur = false
     @State private var didConfigureLock = false
+    @State private var showingOnboarding = false
 
     var body: some Scene {
         let palette = ThemePalette(theme: store.settings.theme)
@@ -20,6 +21,18 @@ struct ShiGuangDiaryApp: App {
                     .environment(\.palette, palette)
                     .preferredColorScheme(store.settings.appearance.colorScheme)
                     .tint(palette.accent)
+
+                if showingOnboarding {
+                    OnboardingView {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            showingOnboarding = false
+                        }
+                    }
+                    .environmentObject(store)
+                    .environment(\.palette, palette)
+                    .transition(.opacity)
+                    .zIndex(90)
+                }
 
                 if store.settings.appLockEnabled && !lockManager.isUnlocked {
                     AppLockView()
@@ -51,6 +64,9 @@ struct ShiGuangDiaryApp: App {
                 if !didConfigureLock {
                     didConfigureLock = true
                     lockManager.configureInitialState(settings: store.settings)
+                    if !(store.settings.hasSeenOnboarding ?? false) {
+                        showingOnboarding = true
+                    }
                 }
             }
             .onChange(of: scenePhase) { _, newPhase in
